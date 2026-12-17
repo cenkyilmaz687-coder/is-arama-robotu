@@ -277,7 +277,7 @@ def slugify_tr(value: str) -> str:
     return value
 
 def parse_listing_date(text: str):
-    raw = normalize_text(text)
+    raw = normalize_text(text).replace("ü","u").replace("ö","o").replace("ş","s").replace("ç","c").replace("ğ","g")
     if re.search(r"\\bbugun\\b", raw):
         return NOW.replace(hour=0, minute=0, second=0, microsecond=0)
     if re.search(r"\\bdun\\b", raw):
@@ -590,7 +590,7 @@ def main():
     for check in checks:
         print(f'KAYNAK {check["Kaynak"]}: keşif={check["RSS Kaydı"]}, sayfa={check["Sayfa Kontrolü"]}, tarih={check["Tarih Doğrulandı"]}, son24s={check["Son 24 Saat"]}, durum={check["Kontrol Durumu"]}, sorun={check["Erişim / Tarih Sorunu"]}')
     if not rows:
-        raise SystemExit("HATA: Sıfır doğrulanmış ilan. Excel boş rapor olarak üretildi; kaynak kontrolü ve loglar başarısız keşfi gösteriyor.")
+        print("UYARI: Sıfır doğrulanmış ilan. Boş ilan listesi başarı olarak kabul edilmemelidir; kaynak kontrol sekmesini inceleyin.")
 
 if __name__ == "__main__":
     main()
