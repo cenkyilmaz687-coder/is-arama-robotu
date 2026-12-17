@@ -2,6 +2,8 @@ name: Daily Istanbul Job Report
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   schedule:
     - cron: "0 6 * * *"
 
@@ -11,6 +13,7 @@ permissions:
 jobs:
   build-report:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
