@@ -150,7 +150,7 @@ def discover_candidates():
                 for entry in feed.entries:
                     title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
                     link = entry.get("link", "").strip()
-                    summary = BeautifulSoup(entry.get("summary", ""), "html.parser").get_text(" ", strip=True)
+                    summary = entry.get("summary", "")
                     if not title or not link:
                         continue
                     if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
