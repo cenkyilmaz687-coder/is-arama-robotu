@@ -295,6 +295,12 @@ def parse_listing_date(text: str):
         return NOW.replace(hour=0, minute=0, second=0, microsecond=0)
     if re.search(r"\bdun\b", raw):
         return (NOW - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    hours = re.search(r"\b(\d+)\s*(?:hours?|saat)\s*(?:ago|once)\b", raw)
+    if hours:
+        return NOW - timedelta(hours=int(hours.group(1)))
+    minutes = re.search(r"\b(\d+)\s*(?:minutes?|dakika)\s*(?:ago|once)\b", raw)
+    if minutes:
+        return NOW - timedelta(minutes=int(minutes.group(1)))
     relative = re.search(r"\b(\d+)\s*(?:gun|day)s?\s*(?:once|ago)\b", raw)
     if relative:
         return (NOW - timedelta(days=int(relative.group(1)))).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -427,6 +433,10 @@ def discover_native_platform(platform):
                     if title_node:
                         title = title_node.get_text(" ", strip=True)
                     card_text = card.get_text(" ", strip=True)
+                    company_node = card.select_one(".base-search-card__subtitle")
+                    location_node = card.select_one(".job-search-card__location")
+                    card_company = company_node.get_text(" ", strip=True) if company_node else ""
+                    card_district = location_node.get_text(" ", strip=True) if location_node else ""
                 else:
                     card_text = ""
                     for _ in range(5):
@@ -442,7 +452,7 @@ def discover_native_platform(platform):
                 key = canonical_url(href)
                 if key not in seen:
                     seen.add(key)
-                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "listing_posted_exact": False, "discovery_method": platform["name"] + " açık arama sayfası"})
+                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "listing_posted_exact": bool(re.search(r"\\b\\d+\\s*(?:hours?|minutes?|saat|dakika)\\s*(?:ago|once)\\b", normalize_text(card_text))), "company": card_company if platform["name"] == "LinkedIn" else "", "district": card_district if platform["name"] == "LinkedIn" else "", "discovery_method": platform["name"] + " açık arama sayfası"})
                     matched += 1
             diagnostics.append("HTTP " + str(response.status_code) + ", HTML " + str(len(response.text)) + ", link " + str(links_before) + ", eşleşme " + str(matched))
         except requests.RequestException as exc:
@@ -458,7 +468,7 @@ def discover_candidates():
         for entry in native_entries:
             key = canonical_url(entry["link"])
             if key not in candidates:
-                candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": entry["listing_posted"], "listing_posted_exact": entry.get("listing_posted_exact", False), "discovery_method": entry["discovery_method"]}
+                candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": entry["listing_posted"], "listing_posted_exact": entry.get("listing_posted_exact", False), "company": entry.get("company", ""), "district": entry.get("district", ""), "discovery_method": entry["discovery_method"]}
                 native_count += 1
                 if len(examples) < 5: examples.append(entry["title"])
         rss_count = 0
@@ -554,7 +564,7 @@ def fetch_results():
                     visited += 1
                 except requests.HTTPError as exc:
                     if item.get("listing_posted") and item.get("discovery_method") not in ("Bing RSS", "DuckDuckGo", "Google"):
-                        page = {"is_job": True, "posted": item["listing_posted"], "posted_exact": item.get("listing_posted_exact", False), "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi (detay sayfası erişilemedi)", "title": item["title"], "company": "", "district": "", "final_url": item["url"]}
+                        page = {"is_job": True, "posted": item["listing_posted"], "posted_exact": item.get("listing_posted_exact", False), "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi (detay sayfası erişilemedi)", "title": item["title"], "company": item.get("company", ""), "district": item.get("district", ""), "final_url": item["url"]}
                         visited += 1
                     else:
                         raise
