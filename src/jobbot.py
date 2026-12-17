@@ -234,7 +234,7 @@ def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
         return False
     path = parts.path.lower()
     if platform["name"] == "Secretcv":
-        return bool(re.search(r"-is-ilanlari-\\d+$", path))
+        return bool(re.search(r"-is-ilanlari-\d+$", path))
     return any(path.startswith(prefix.lower()) for prefix in platform.get("job_path_prefixes", []))
 
 def discover_duckduckgo(platform):
@@ -286,14 +286,14 @@ def slugify_tr(value: str) -> str:
 
 def parse_listing_date(text: str):
     raw = normalize_text(text).replace("ü","u").replace("ö","o").replace("ş","s").replace("ç","c").replace("ğ","g")
-    if re.search(r"\\bbugun\\b", raw):
+    if re.search(r"\bbugun\b", raw):
         return NOW.replace(hour=0, minute=0, second=0, microsecond=0)
-    if re.search(r"\\bdun\\b", raw):
+    if re.search(r"\bdun\b", raw):
         return (NOW - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    relative = re.search(r"\\b(\\d+)\\s*(?:gun|day)s?\\s*(?:once|ago)\\b", raw)
+    relative = re.search(r"\b(\d+)\s*(?:gun|day)s?\s*(?:once|ago)\b", raw)
     if relative:
         return (NOW - timedelta(days=int(relative.group(1)))).replace(hour=0, minute=0, second=0, microsecond=0)
-    match = re.search(r"\\b(\\d{1,2}[./-]\\d{1,2}[./-]\\d{4})\\b", text)
+    match = re.search(r"\b(\d{1,2}[./-]\d{1,2}[./-]\d{4})\b", text)
     return parse_posted_datetime(match.group(1)) if match else None
 
 def discover_yenibiris_native(platform):
@@ -312,7 +312,7 @@ def discover_yenibiris_native(platform):
                     href = "https://www.yenibiris.com" + href
                 if not candidate_belongs_to_platform(href, platform):
                     continue
-                title = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+                title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
                 if not title or not title_matches_target(title):
                     continue
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
