@@ -1,0 +1,57 @@
+{
+  "location": "İstanbul",
+  "lookback_hours": 24,
+  "platforms": [
+    {
+      "name": "LinkedIn",
+      "domain": "linkedin.com/jobs"
+    },
+    {
+      "name": "Kariyer.net",
+      "domain": "kariyer.net"
+    },
+    {
+      "name": "Indeed",
+      "domain": "tr.indeed.com"
+    },
+    {
+      "name": "Eleman.net",
+      "domain": "eleman.net"
+    },
+    {
+      "name": "Secretcv",
+      "domain": "secretcv.com"
+    },
+    {
+      "name": "Yenibiriş",
+      "domain": "yenibiris.com"
+    },
+    {
+      "name": "İŞKUR",
+      "domain": "esube.iskur.gov.tr"
+    }
+  ],
+  "roles": [
+    "Satış Sonrası Hizmetler Uzmanı",
+    "Satış Sonrası Hizmetler Yetkilisi",
+    "Garanti Uzmanı",
+    "Yedek Parça Uzmanı",
+    "Servis Planlama Uzmanı",
+    "Servis Operasyonları Uzmanı",
+    "Teknik Müşteri Hizmetleri",
+    "Müşteri Hizmetleri gelen hatlar",
+    "Çağrı Merkezi Müşteri Temsilcisi",
+    "Bakım Sözleşmeleri Uzmanı",
+    "CRM Uzmanı",
+    "Satış Destek Uzmanı",
+    "Tahsilat Uzmanı",
+    "Cari Hesap Uzmanı"
+  ],
+  "excluded_titles": [
+    "Müdür",
+    "Direktör",
+    "Koordinatör",
+    "Yönetici"
+  ],
+  "privacy_note": "No CV, personal identifiers, credentials, or private data belong in this public repository."
+}
