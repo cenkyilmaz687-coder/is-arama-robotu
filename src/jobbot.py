@@ -574,6 +574,7 @@ def fetch_results():
                 if not page.get("is_job"):
                     reasons["İlan olmayan sayfa / arama sonucu"] = reasons.get("İlan olmayan sayfa / arama sonucu", 0) + 1
                     continue
+                posted_from_detail = bool(page["posted"])
                 posted = page["posted"] or item.get("listing_posted")
                 posted_exact = page.get("posted_exact", False) if page["posted"] else item.get("listing_posted_exact", False)
                 if not posted:
@@ -601,7 +602,7 @@ def fetch_results():
                     "Doğrudan Link": page["final_url"],
                     "Yayın Tarihi": posted.strftime("%d.%m.%Y"),
                     "Tarih Kanıtı": page["evidence"],
-                    "Tarih Durumu": "İş ilanı sayfasından yayın tarihi doğrulandı; saat zorunlu değil",
+                    "Tarih Durumu": ("İlan detay sayfasından yayın tarihi doğrulandı" if posted_from_detail else "Platformun açık ilan kartındaki yayın tarihi etiketi") + "; saat zorunlu değil",
                     "CV Uyum Puanı": f"{score}/100 (kural bazlı)",
                     "Eşleşme Gerekçesi": match_reason + "; görev ve şartlar insan kontrolünden geçirilmeli.",
                     "CV'de Öne Çıkarılacak Deneyim": "Aksa Jeneratör satış sonrası, servis planlama, garanti/yedek parça, SAP/C4C ve CRM; Aksa Çözüm Merkezi gelen hatlar deneyimi."
