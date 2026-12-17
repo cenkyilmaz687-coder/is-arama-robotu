@@ -413,18 +413,25 @@ def discover_native_platform(platform):
                 if not candidate_belongs_to_platform(href, platform):
                     continue
                 title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
+                card = anchor
+                if platform["name"] == "LinkedIn":
+                    card = anchor.find_parent(class_="base-card") or anchor
+                    title_node = card.select_one(".base-search-card__title")
+                    if title_node:
+                        title = title_node.get_text(" ", strip=True)
+                    card_text = card.get_text(" ", strip=True)
+                else:
+                    card_text = ""
+                    for _ in range(5):
+                        if card.parent:
+                            card = card.parent
+                            card_text = card.get_text(" ", strip=True)
+                            if len(card_text) > len(title) + 20:
+                                break
                 if not title or not title_matches_target(title):
                     continue
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                     continue
-                card = anchor
-                card_text = ""
-                for _ in range(5):
-                    if card.parent:
-                        card = card.parent
-                        card_text = card.get_text(" ", strip=True)
-                        if len(card_text) > len(title) + 20:
-                            break
                 key = canonical_url(href)
                 if key not in seen:
                     seen.add(key)
