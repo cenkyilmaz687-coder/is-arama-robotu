@@ -4,42 +4,78 @@
   "platforms": [
     {
       "name": "LinkedIn",
-      "domain": "linkedin.com/jobs"
+      "domain": "linkedin.com",
+      "search_scope": "linkedin.com/jobs/view",
+      "job_path_prefixes": [
+        "/jobs/view/"
+      ]
     },
     {
       "name": "Kariyer.net",
-      "domain": "kariyer.net"
+      "domain": "kariyer.net",
+      "search_scope": "kariyer.net/is-ilani",
+      "job_path_prefixes": [
+        "/is-ilani/"
+      ]
     },
     {
       "name": "Indeed",
-      "domain": "tr.indeed.com"
+      "domain": "indeed.com",
+      "search_scope": "tr.indeed.com/viewjob",
+      "job_path_prefixes": [
+        "/viewjob"
+      ]
     },
     {
       "name": "Eleman.net",
-      "domain": "eleman.net"
+      "domain": "eleman.net",
+      "search_scope": "eleman.net/is-ilani",
+      "job_path_prefixes": [
+        "/is-ilani/"
+      ]
     },
     {
       "name": "Secretcv",
-      "domain": "secretcv.com"
+      "domain": "secretcv.com",
+      "search_scope": "secretcv.com/is-ilani",
+      "job_path_prefixes": [
+        "/is-ilani/",
+        "/ilan/"
+      ]
     },
     {
       "name": "Yenibiriş",
-      "domain": "yenibiris.com"
+      "domain": "yenibiris.com",
+      "search_scope": "yenibiris.com/is-ilani",
+      "job_path_prefixes": [
+        "/is-ilani/",
+        "/ilan/"
+      ]
     },
     {
       "name": "İŞKUR",
-      "domain": "esube.iskur.gov.tr"
+      "domain": "iskur.gov.tr",
+      "search_scope": "esube.iskur.gov.tr",
+      "job_path_prefixes": [
+        "/"
+      ]
     }
   ],
   "roles": [
     "Satış Sonrası Hizmetler Uzmanı",
     "Satış Sonrası Hizmetler Yetkilisi",
+    "Satış Sonrası Hizmetler Sorumlusu",
+    "Satış Sonrası Hizmetler Uzman Yardımcısı",
     "Garanti Uzmanı",
+    "Garanti İşlemleri Uzmanı",
     "Yedek Parça Uzmanı",
+    "Yedek Parça Sorumlusu",
     "Servis Planlama Uzmanı",
+    "Servis Planlama Sorumlusu",
     "Servis Operasyonları Uzmanı",
     "Teknik Müşteri Hizmetleri",
-    "Müşteri Hizmetleri gelen hatlar",
+    "Müşteri Hizmetleri Uzmanı",
+    "Müşteri Temsilcisi",
     "Çağrı Merkezi Müşteri Temsilcisi",
     "Bakım Sözleşmeleri Uzmanı",
     "CRM Uzmanı",
