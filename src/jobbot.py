@@ -575,7 +575,7 @@ def fetch_results():
                 title = page["title"] or item["title"]
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                     continue
-                match_text = " ".join((item.get("summary", ""), page.get("content", "")))
+                match_text = page.get("content") or item.get("summary", "")
                 score, match_reason = cv_match_score(title, match_text)
                 rows.append({
                     "Pozisyon": title,
