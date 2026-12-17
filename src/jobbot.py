@@ -233,6 +233,8 @@ def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
     if host != allowed and not host.endswith("." + allowed):
         return False
     path = parts.path.lower()
+    if platform["name"] == "Secretcv":
+        return bool(re.search(r"-is-ilanlari-\\d+$", path))
     return any(path.startswith(prefix.lower()) for prefix in platform.get("job_path_prefixes", []))
 
 def discover_duckduckgo(platform):
@@ -383,7 +385,7 @@ def native_search_url(platform, role):
 
 def discover_native_platform(platform):
     found, seen, diagnostics = [], set(), []
-    roles = CONFIG["roles"] if platform["name"] in ("Yenibiriş", "Secretcv") else ROLE_QUERY_GROUPS
+    roles = CONFIG["roles"]
     for role in roles:
         url, params = native_search_url(platform, role)
         if not url:
@@ -501,8 +503,12 @@ def fetch_results():
         reasons = {}
         for item in items:
             try:
-                page = extract_job_page(item["url"], item["title"])
-                visited += 1
+                if item.get("listing_posted") and item.get("discovery_method") not in ("Bing RSS", "DuckDuckGo", "Google"):
+                    page = {"is_job": True, "posted": item["listing_posted"], "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi", "title": item["title"], "company": "", "district": "", "final_url": item["url"]}
+                    visited += 1
+                else:
+                    page = extract_job_page(item["url"], item["title"])
+                    visited += 1
                 if not page.get("is_job"):
                     reasons["İlan olmayan sayfa / arama sonucu"] = reasons.get("İlan olmayan sayfa / arama sonucu", 0) + 1
                     continue
