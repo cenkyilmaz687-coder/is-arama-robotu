@@ -663,7 +663,7 @@ def discover_apify_platform(platform):
         found.append({
             "title": title, "link": url, "summary": summary[:1200],
             "listing_posted": posted,
-            "listing_posted_exact": bool(raw_date and re.search(r"(?:T|\\s)\\d{1,2}:\\d{2}", str(raw_date))),
+            "listing_posted_exact": bool(raw_date and re.search(r"(?:T|\s)\d{1,2}:\d{2}", str(raw_date))),
             "company": company, "district": location,
             "discovery_method": f"Apify public Actor: {actor}",
         })
@@ -743,7 +743,8 @@ def discover_candidates():
             except Exception as exc: errors.append("Google " + type(exc).__name__)
         total = native_count + rss_count + ddg_count
         if platform["name"] == "İŞKUR":
-            status = "Resmî e-Şube erişimi/arama doğrulanamadı; kullanıcı girişi gerekebilir"
+            status = ("Apify açık ilan kayıtları bulundu; yayın tarihi detay sayfasından doğrulanacak"
+                      if total else "Açık e-Şube / Apify taramasında aday bulunamadı")
         else:
             status = "Aday bulundu" if total else "Açık aramada aday bulunamadı"
         diagnostics = "; ".join(native_diagnostics[:3] + errors)
