@@ -39,9 +39,7 @@ def parse_posted_datetime(value):
     if not value:
         return None
     raw = str(value).strip()
-    # A date without a time cannot establish that an advert is within the last 24 hours.
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
-        return None
+    # Date-only values are valid publication dates; represent them at local midnight.
     try:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
@@ -199,8 +197,10 @@ def fetch_results():
                     reasons["Yayın tarihi bulunamadı / saat yok"] = reasons.get("Yayın tarihi bulunamadı / saat yok", 0) + 1
                     continue
                 verified += 1
-                if not (CUTOFF <= posted <= NOW):
-                    reasons["Son 24 saat dışında"] = reasons.get("Son 24 saat dışında", 0) + 1
+                # When the source provides only a date, include today's and yesterday's
+                # publication dates; do not pretend an exact posting time is available.
+                if posted.date() < CUTOFF.date() or posted.date() > NOW.date():
+                    reasons["Güncel tarih aralığı dışında"] = reasons.get("Güncel tarih aralığı dışında", 0) + 1
                     continue
                 recent += 1
                 title = page["title"] or item["title"]
@@ -212,9 +212,9 @@ def fetch_results():
                     "İlçe": page["district"],
                     "Platform": platform,
                     "Doğrudan Link": page["final_url"],
-                    "Yayın Tarihi": posted.strftime("%d.%m.%Y %H:%M %Z"),
+                    "Yayın Tarihi": posted.strftime("%d.%m.%Y"),
                     "Tarih Kanıtı": page["evidence"],
-                    "Tarih Durumu": "İlan sayfasındaki datePosted alanından doğrulandı; son 24 saat",
+                    "Tarih Durumu": "İlan sayfasındaki datePosted alanından doğrulandı; saat bilgisi kaynakta varsa ayrıca belirtilir",
                     "CV Uyum Puanı": "",
                     "Eşleşme Gerekçesi": "İlan başlığı hedef rol aramasıyla eşleşti; görev ve şartlar insan kontrolünden geçirilmeli.",
                     "CV'de Öne Çıkarılacak Deneyim": "İlandaki şartlarla örtüşüyorsa satış sonrası hizmet, servis planlama, garanti/yedek parça, SAP/C4C, CRM ve gelen hatlar deneyimi.",
@@ -285,7 +285,7 @@ def write_report(rows, checks, discovered):
     source.append([])
     source.append(["Toplam tekil keşif kaydı", discovered])
     source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
-    source.append(["Filtre", "Yalnızca ilan sayfasındaki datePosted alanında saat bilgisi bulunan ve son 24 saate düşen ilanlar kesin listeye alınır."])
+    source.append(["Filtre", "Yalnızca ilan sayfasındaki datePosted yayın tarihi alınır; tarih bugün veya dün ise güncel ilan olarak listelenir. Saat bilgisi zorunlu değildir."])
     source.append(["Sınır", f"Her platformda en fazla {MAX_PAGES_PER_PLATFORM} ilan sayfası kontrol edilir; erişim engeli olan sayfalar atlanır."])
     style_sheet(jobs)
     style_sheet(source)
@@ -298,8 +298,8 @@ def main():
     report = write_report(rows, checks, discovered)
     print(f"Rapor: {report}")
     print(f"Arama motorunda keşfedilen tekil kayıt: {discovered}")
-    print(f"İlan sayfasından tarihi doğrulanıp son 24 saatte olduğu teyit edilen ilan: {len(rows)}")
-    print("Yayın tarihi doğrulaması yalnızca ilan sayfasındaki datePosted alanından yapılır.")
+    print(f"İlan sayfasından yayın tarihi doğrulanıp güncel tarih aralığında bulunan ilan: {len(rows)}")
+    print("Yayın tarihi doğrulaması ilan sayfasındaki datePosted alanından yapılır; saat bilgisi zorunlu değildir.")
 
 if __name__ == "__main__":
     main()
