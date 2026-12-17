@@ -24,6 +24,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Generate Excel report
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
         run: python src/jobbot.py
       - name: Upload report artifact
         uses: actions/upload-artifact@v4
