@@ -213,8 +213,18 @@ def extract_job_page(url: str, candidate_title: str = ""):
         "final_url": response.url,
     }
 
-def build_query(role: str, domain: str) -> str:
-    return f'site:{domain} "{role}" "{CONFIG["location"]}"'
+def build_query(role: str, platform: dict) -> str:
+    scope = platform.get("search_scope") or platform["domain"]
+    return f'site:{scope} "{role}" "{CONFIG["location"]}"'
+
+def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    allowed = platform["domain"].lower()
+    if host != allowed and not host.endswith("." + allowed):
+        return False
+    path = parts.path.lower()
+    return any(path.startswith(prefix.lower()) for prefix in platform.get("job_path_prefixes", []))
 
 def discover_candidates():
     candidates = {}
@@ -224,7 +234,7 @@ def discover_candidates():
         rss_count = 0
         examples = []
         for role in CONFIG["roles"]:
-            query = build_query(role, platform["domain"])
+            query = build_query(role, platform)
             rss_url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
             try:
                 response = SESSION.get(rss_url, timeout=REQUEST_TIMEOUT)
@@ -236,10 +246,14 @@ def discover_candidates():
                     summary = entry.get("summary", "")
                     if not title or not link:
                         continue
-                    if len(examples) < 5 and title not in examples:
-                        examples.append(title)
+                    if not candidate_belongs_to_platform(link, platform):
+                        continue
+                    if not title_matches_target(title):
+                        continue
                     if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                         continue
+                    if len(examples) < 5 and title not in examples:
+                        examples.append(title)
                     key = canonical_url(link)
                     if key not in candidates:
                         candidates[key] = {
