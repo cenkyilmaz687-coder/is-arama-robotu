@@ -94,7 +94,7 @@ def jsonld_jobposting(soup):
     return found[0] if found else None
 
 def normalize_text(value: str) -> str:
-    value = str(value or "").casefold().replace("ı", "i")
+    value = str(value or "").casefold().translate(str.maketrans({"ı":"i","ç":"c","ğ":"g","ö":"o","ş":"s","ü":"u"}))
     value = re.sub(r"[^a-z0-9çğıöşü\s]", " ", value)
     return re.sub(r"\s+", " ", value).strip()
 
@@ -216,6 +216,7 @@ def extract_job_page(url: str, candidate_title: str = ""):
         "evidence": evidence or "İlan sayfasında yayın tarihi bulunamadı",
         "title": title, "company": company, "district": district,
         "final_url": response.url,
+        "content": soup.get_text(" ", strip=True)[:6000],
     }
 
 def build_query(role: str, platform: dict) -> str:
