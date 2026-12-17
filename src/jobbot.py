@@ -28,7 +28,7 @@ HEADERS = {
 }
 SESSION = requests.Session()
 SESSION.headers.update(HEADERS)
-MAX_PAGES_PER_PLATFORM = 35
+MAX_PAGES_PER_PLATFORM = 100
 REQUEST_TIMEOUT = 12
 
 def canonical_url(url: str) -> str:
@@ -40,10 +40,35 @@ def parse_posted_datetime(value):
         return None
     raw = str(value).strip()
     # Date-only values are valid publication dates; represent them at local midnight.
+    parsed = None
     try:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
-        return None
+        for fmt in ("%d.%m.%Y", "%d/%m/%Y", "%Y/%m/%d", "%d-%m-%Y",
+                    "%d %B %Y", "%d %b %Y"):
+            try:
+                parsed = datetime.strptime(raw, fmt)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            tr_months = {
+                "ocak": "January", "şubat": "February", "mart": "March",
+                "nisan": "April", "mayıs": "May", "haziran": "June",
+                "temmuz": "July", "ağustos": "August", "eylül": "September",
+                "ekim": "October", "kasım": "November", "aralık": "December",
+            }
+            translated = raw.casefold()
+            for tr, en in tr_months.items():
+                translated = re.sub(rf"\b{tr}\b", en, translated)
+            for fmt in ("%d %B %Y", "%d %b %Y"):
+                try:
+                    parsed = datetime.strptime(translated, fmt)
+                    break
+                except ValueError:
+                    continue
+        if parsed is None:
+            return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=TZ)
     return parsed.astimezone(TZ)
@@ -91,7 +116,9 @@ def looks_like_job_page(soup, job, candidate_title: str) -> bool:
         "calisma sekli", "aday", "cv gonder", "ise alim", "gorev ve sorumluluk",
         "apply", "job description", "qualifications", "employment"
     )
-    return sum(1 for marker in markers if marker in text) >= 2
+    # Some job boards render sparse/dynamic HTML. A target-matching job title
+    # plus one job-specific marker is sufficient when no JSON-LD is available.
+    return sum(1 for marker in markers if marker in text) >= 1
 
 def extract_job_page(url: str, candidate_title: str = ""):
     response = SESSION.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True)
@@ -208,6 +235,8 @@ def discover_candidates():
                     summary = entry.get("summary", "")
                     if not title or not link:
                         continue
+                    if not title_matches_target(title):
+                        continue
                     if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                         continue
                     key = canonical_url(link)
@@ -217,6 +246,7 @@ def discover_candidates():
                             "title": title,
                             "url": link,
                             "summary": summary,
+                            "rss_published": entry.get("published_parsed") or entry.get("updated_parsed"),
                         }
                         rss_count += 1
             except Exception as exc:
@@ -238,6 +268,13 @@ def fetch_results():
     by_platform = {p["name"]: [] for p in CONFIG["platforms"]}
     for item in candidates.values():
         by_platform.setdefault(item["platform"], []).append(item)
+    # Prioritize recently indexed, title-matching candidates rather than letting
+    # the first role query consume the entire per-platform page-check limit.
+    for platform_items in by_platform.values():
+        platform_items.sort(
+            key=lambda item: item.get("rss_published") or time.gmtime(0),
+            reverse=True,
+        )
 
     rows = []
     for check in checks:
@@ -346,7 +383,7 @@ def write_report(rows, checks, discovered):
     source.append(["Toplam tekil keşif kaydı", discovered])
     source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
     source.append(["Filtre", "Önce sayfanın gerçek iş ilanı olduğu doğrulanır; ardından ilan yayın tarihi alınır. Tarih bugün veya dün ise listelenir; saat zorunlu değildir."])
-    source.append(["Sınır", f"Her platformda en fazla {MAX_PAGES_PER_PLATFORM} ilan sayfası kontrol edilir; erişim engeli olan sayfalar atlanır."])
+    source.append(["Sınır", f"Her platformda hedef başlıkla eşleşen adaylardan en fazla {MAX_PAGES_PER_PLATFORM} ilan sayfası kontrol edilir; erişim engeli olan sayfalar atlanır."])
     style_sheet(jobs)
     style_sheet(source)
     filename = REPORT_DIR / f"istanbul_is_ilanlari_{NOW:%Y%m%d_%H%M}.xlsx"
