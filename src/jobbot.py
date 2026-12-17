@@ -452,7 +452,7 @@ def discover_native_platform(platform):
                 key = canonical_url(href)
                 if key not in seen:
                     seen.add(key)
-                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "listing_posted_exact": bool(re.search(r"\\b\\d+\\s*(?:hours?|minutes?|saat|dakika)\\s*(?:ago|once)\\b", normalize_text(card_text))), "company": card_company if platform["name"] == "LinkedIn" else "", "district": card_district if platform["name"] == "LinkedIn" else "", "discovery_method": platform["name"] + " açık arama sayfası"})
+                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "listing_posted_exact": bool(re.search(r"\b\d+\s*(?:hours?|minutes?|saat|dakika)\s*(?:ago|once)\b", normalize_text(card_text))), "company": card_company if platform["name"] == "LinkedIn" else "", "district": card_district if platform["name"] == "LinkedIn" else "", "discovery_method": platform["name"] + " açık arama sayfası"})
                     matched += 1
             diagnostics.append("HTTP " + str(response.status_code) + ", HTML " + str(len(response.text)) + ", link " + str(links_before) + ", eşleşme " + str(matched))
         except requests.RequestException as exc:
