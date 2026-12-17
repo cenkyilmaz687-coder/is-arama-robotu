@@ -159,11 +159,12 @@ def extract_job_page(url: str, candidate_title: str = ""):
         if value:
             candidates.append((value, "HTML time element"))
 
-    posted, evidence = None, ""
+    posted, evidence, posted_exact = None, "", False
     for value, source in candidates:
         parsed = parse_posted_datetime(value)
         if parsed:
             posted, evidence = parsed, source
+            posted_exact = bool(re.search(r"(?:T|\s)\d{1,2}:\d{2}", str(value)))
             break
 
     if not posted:
@@ -214,6 +215,7 @@ def extract_job_page(url: str, candidate_title: str = ""):
         "title": title, "company": company, "district": district,
         "final_url": response.url,
         "content": soup.get_text(" ", strip=True)[:6000],
+        "posted_exact": posted_exact,
     }
 
 def build_query(role: str, platform: dict) -> str:
@@ -440,7 +442,7 @@ def discover_native_platform(platform):
                 key = canonical_url(href)
                 if key not in seen:
                     seen.add(key)
-                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "discovery_method": platform["name"] + " açık arama sayfası"})
+                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "listing_posted_exact": False, "discovery_method": platform["name"] + " açık arama sayfası"})
                     matched += 1
             diagnostics.append("HTTP " + str(response.status_code) + ", HTML " + str(len(response.text)) + ", link " + str(links_before) + ", eşleşme " + str(matched))
         except requests.RequestException as exc:
@@ -456,7 +458,7 @@ def discover_candidates():
         for entry in native_entries:
             key = canonical_url(entry["link"])
             if key not in candidates:
-                candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": entry["listing_posted"], "discovery_method": entry["discovery_method"]}
+                candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": entry["listing_posted"], "listing_posted_exact": entry.get("listing_posted_exact", False), "discovery_method": entry["discovery_method"]}
                 native_count += 1
                 if len(examples) < 5: examples.append(entry["title"])
         rss_count = 0
@@ -473,7 +475,7 @@ def discover_candidates():
                         if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]): continue
                         key = canonical_url(link)
                         if key not in candidates:
-                            candidates[key] = {"platform": platform["name"], "title": title, "url": link, "summary": entry.get("summary", ""), "rss_published": entry.get("published_parsed") or entry.get("updated_parsed"), "listing_posted": None, "discovery_method": "Bing RSS"}
+                            candidates[key] = {"platform": platform["name"], "title": title, "url": link, "summary": entry.get("summary", ""), "rss_published": entry.get("published_parsed") or entry.get("updated_parsed"), "listing_posted": None, "listing_posted_exact": False, "discovery_method": "Bing RSS"}
                             rss_count += 1
                             if len(examples) < 5: examples.append(title)
                 except Exception as exc:
@@ -484,7 +486,7 @@ def discover_candidates():
                 for entry in discover_duckduckgo(platform):
                     key = canonical_url(entry["link"])
                     if key not in candidates:
-                        candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": None, "discovery_method": "DuckDuckGo"}
+                        candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": None, "listing_posted_exact": False, "discovery_method": "DuckDuckGo"}
                         ddg_count += 1
             except Exception as exc: errors.append("DuckDuckGo " + type(exc).__name__)
         if native_count + rss_count + ddg_count == 0 and platform["name"] != "İŞKUR":
@@ -492,7 +494,7 @@ def discover_candidates():
                 for entry in discover_google(platform):
                     key = canonical_url(entry["link"])
                     if key not in candidates:
-                        candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": None, "discovery_method": "Google"}
+                        candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": None, "listing_posted_exact": False, "discovery_method": "Google"}
                         ddg_count += 1
             except Exception as exc: errors.append("Google " + type(exc).__name__)
         total = native_count + rss_count + ddg_count
@@ -552,7 +554,7 @@ def fetch_results():
                     visited += 1
                 except requests.HTTPError as exc:
                     if item.get("listing_posted") and item.get("discovery_method") not in ("Bing RSS", "DuckDuckGo", "Google"):
-                        page = {"is_job": True, "posted": item["listing_posted"], "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi (detay sayfası erişilemedi)", "title": item["title"], "company": "", "district": "", "final_url": item["url"]}
+                        page = {"is_job": True, "posted": item["listing_posted"], "posted_exact": item.get("listing_posted_exact", False), "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi (detay sayfası erişilemedi)", "title": item["title"], "company": "", "district": "", "final_url": item["url"]}
                         visited += 1
                     else:
                         raise
@@ -560,15 +562,16 @@ def fetch_results():
                     reasons["İlan olmayan sayfa / arama sonucu"] = reasons.get("İlan olmayan sayfa / arama sonucu", 0) + 1
                     continue
                 posted = page["posted"] or item.get("listing_posted")
+                posted_exact = page.get("posted_exact", False) if page["posted"] else item.get("listing_posted_exact", False)
                 if not posted:
                     reasons["İlan sayfasında veya platform sonuç kartında yayın tarihi bulunamadı"] = reasons.get("İlan sayfasında veya platform sonuç kartında yayın tarihi bulunamadı", 0) + 1
                     continue
                 if not page["posted"] and item.get("listing_posted"):
                     page["evidence"] = item.get("discovery_method", "Platform sonuç kartı") + " tarih etiketi"
                 verified += 1
-                # When the source provides only a date, include today's and yesterday's
-                # publication dates; do not pretend an exact posting time is available.
-                if posted.date() < CUTOFF.date() or posted.date() > NOW.date():
+                # Exact timestamps use the rolling 24-hour cutoff; date-only labels use calendar dates.
+                outside_window = (posted < CUTOFF or posted > NOW) if posted_exact else (posted.date() < CUTOFF.date() or posted.date() > NOW.date())
+                if outside_window:
                     reasons["Güncel tarih aralığı dışında"] = reasons.get("Güncel tarih aralığı dışında", 0) + 1
                     continue
                 recent += 1
