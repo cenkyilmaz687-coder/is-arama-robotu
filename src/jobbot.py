@@ -565,7 +565,6 @@ def discover_kariyer_api(platform):
 APIFY_ACTORS = {
     "LinkedIn": "s-r/linkedin-jobs-scraper",
     "Kariyer.net": "automation-lab/kariyer-net-jobs-scraper",
-    "Indeed": "anshumanatrey/indeed-api-scraper",
     "Eleman.net": "andreis/eleman-jobs-scraper",
     "Secretcv": "bibian/secretcv-jobs-scraper",
     "İŞKUR": "bovi/iskur-scraper",
@@ -577,16 +576,21 @@ APIFY_KEYWORDS = [
     "müşteri temsilcisi", "çağrı merkezi", "CRM", "satış destek",
 ]
 
-def run_apify_actor(actor, actor_input):
+def run_apify_actor(actor, actor_input, max_items=20):
     """Run a public-listings Actor through Apify; never uses job-board credentials."""
     token = os.environ.get("APIFY_TOKEN", "").strip()
     if not token:
         raise RuntimeError("APIFY_TOKEN GitHub Actions ortamına aktarılmamış")
     actor_id = actor.replace("/", "~")
     endpoint = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    # Free-plan guardrails: cap every Actor run at $0.02 and at most
+    # max_items billable dataset records.
     response = requests.post(
-        endpoint, params={"token": token}, json=actor_input,
-        timeout=(20, 300),
+        endpoint,
+        params={"token": token, "maxTotalChargeUsd": 0.02,
+                "maxItems": max_items, "timeout": 120},
+        json=actor_input,
+        timeout=(20, 180),
     )
     response.raise_for_status()
     payload = response.json()
@@ -602,41 +606,36 @@ def discover_apify_platform(platform):
     if name == "LinkedIn":
         actor_input = {
             "keywords": "satış sonrası hizmetler OR garanti OR yedek parça OR servis planlama OR müşteri hizmetleri OR çağrı merkezi OR CRM",
-            "location": "Istanbul, Turkey", "limit": 100, "detail": True,
+            "location": "Istanbul, Turkey", "limit": 20, "detail": False,
             "posted_within": "24h", "sort_by": "date",
         }
     elif name == "Kariyer.net":
         actor_input = {
             "keywords": APIFY_KEYWORDS, "cities": ["İstanbul"],
             "postedWithin": "today", "firstPublishedOnly": True,
-            "includeDetails": True, "maxItems": 100,
-        }
-    elif name == "Indeed":
-        actor_input = {
-            "searchTerms": APIFY_KEYWORDS, "location": ["İstanbul"],
-            "country": ["Turkey"], "postedWithin": "24 hours",
-            "maxJobs": 100, "includeDetails": True,
+            "includeDetails": True, "maxItems": 20,
         }
     elif name == "Eleman.net":
-        actor_input = {"cities": ["istanbul"], "maxItems": 150}
+        actor_input = {"cities": ["istanbul"], "maxItems": 20,
+                       "maxConcurrency": 1}
     elif name == "Secretcv":
         actor_input = {
-            "searchUrls": ["https://www.secretcv.com/is-ilanlari/istanbul"],
-            "maxItems": 100, "includeDescriptions": True,
+            "city": "Istanbul", "maxItems": 20,
+            "includeDescriptions": True,
         }
-    else:  # İŞKUR: deadline is NOT treated as publication date.
+    else:  # İŞKUR: the Actor exposes deadlines, not publication dates.
         actor_input = {
             "keywords": "satış sonrası hizmetler garanti yedek parça servis planlama müşteri hizmetleri",
-            "city": "İstanbul", "maxResults": 100,
+            "city": "İstanbul", "maxResults": 5,
         }
 
-    items = run_apify_actor(actor, actor_input)
+    items = run_apify_actor(actor, actor_input, max_items=5 if name == "İŞKUR" else 20)
     found, seen = [], set()
     diagnostics = [f"Apify {actor}: {len(items)} ham kayıt"]
     for item in items:
         if not isinstance(item, dict):
             continue
-        title = str(item.get("title") or item.get("jobTitle") or "").strip()
+        title = str(item.get("title") or item.get("jobTitle") or item.get("job_title") or "").strip()
         url = str(item.get("url") or item.get("jobUrl") or item.get("job_url") or item.get("link") or item.get("jobLink") or "").strip()
         if not title or not url or not candidate_belongs_to_platform(url, platform):
             continue
@@ -653,13 +652,13 @@ def discover_apify_platform(platform):
         date_fields = (
             ("firstPublishedAt", "datePosted", "postedDate", "postedAt", "posted_at")
             if name == "Kariyer.net" else
-            ("datePosted", "postedAt", "posted_at", "postedDate", "publishedAt")
+            ("datePosted", "postedAt", "posted_at", "date_posted", "postedDate", "publishedAt")
         )
         raw_date = next((item.get(k) for k in date_fields if item.get(k)), None)
         posted = parse_posted_datetime(raw_date)
-        company = str(item.get("companyName") or item.get("company") or item.get("employer") or "")
+        company = str(item.get("companyName") or item.get("company_name") or item.get("company") or item.get("employer") or "")
         location = str(item.get("locality") or item.get("location") or item.get("city") or item.get("district") or "")
-        summary = str(item.get("description") or item.get("jobDescription") or item.get("descriptionText") or item.get("summary") or "")
+        summary = str(item.get("description") or item.get("jobDescription") or item.get("descriptionText") or item.get("description_text") or item.get("summary") or "")
         found.append({
             "title": title, "link": url, "summary": summary[:1200],
             "listing_posted": posted,
