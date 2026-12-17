@@ -74,27 +74,75 @@ def extract_job_page(url: str):
     soup = BeautifulSoup(response.text, "html.parser")
     job = jsonld_jobposting(soup)
     candidates = []
-    evidence = ""
+
+    # Structured job data is the strongest source. Some platforms publish the
+    # date under datePublished/dateCreated instead of datePosted.
     if job:
-        candidates.append(job.get("datePosted"))
-        evidence = "JSON-LD JobPosting.datePosted"
-    if not candidates or not candidates[0]:
-        for selector in [
-            'meta[itemprop="datePosted"]',
-            'meta[name="datePosted"]',
-            'meta[property="job:datePosted"]',
-            'time[itemprop="datePosted"]',
-            '[data-date-posted]',
-        ]:
-            element = soup.select_one(selector)
-            if element:
-                candidates.append(
-                    element.get("content") or element.get("datetime") or
-                    element.get("data-date-posted") or element.get_text(" ", strip=True)
-                )
-                evidence = selector
+        for key in ("datePosted", "datePublished", "dateCreated"):
+            value = job.get(key)
+            if value:
+                candidates.append((value, f"JSON-LD JobPosting.{key}"))
+
+    # Common publication metadata used by job boards and their CMS platforms.
+    meta_names = {
+        "dateposted", "date-posted", "date_published", "datepublished",
+        "publishdate", "publish-date", "published", "article:published_time",
+        "og:published_time", "datecreated", "date-created", "pubdate",
+        "dc.date", "dc.date.issued", "parsely-pub-date",
+    }
+    for element in soup.find_all("meta"):
+        key = (element.get("itemprop") or element.get("name") or
+               element.get("property") or element.get("http-equiv") or "").strip().lower()
+        if key in meta_names or key.endswith(":published_time"):
+            value = element.get("content") or element.get("datetime")
+            if value:
+                candidates.append((value, f"meta:{key}"))
+
+    # Semantic time elements and common data attributes.
+    for element in soup.find_all("time"):
+        value = element.get("datetime") or element.get_text(" ", strip=True)
+        if value:
+            candidates.append((value, "HTML time[datetime]"))
+    for selector in (
+        "[data-date-posted]", "[data-published-date]", "[data-publication-date]",
+        "[data-testid*='date']", "[class*='published-date']",
+        "[class*='posting-date']", "[class*='publish-date']",
+    ):
+        for element in soup.select(selector)[:3]:
+            value = (element.get("data-date-posted") or
+                     element.get("data-published-date") or
+                     element.get("data-publication-date") or
+                     element.get("datetime") or element.get_text(" ", strip=True))
+            if value:
+                candidates.append((value, selector))
+
+    posted, evidence = None, ""
+    for value, source in candidates:
+        parsed = parse_posted_datetime(value)
+        if parsed:
+            posted, evidence = parsed, source
+            break
+
+    # Parse common relative Turkish/English labels when the page exposes no
+    # machine-readable date (e.g. "Bugün", "Dün", "3 gün önce").
+    if not posted:
+        page_text = soup.get_text(" ", strip=True).lower()
+        relative_patterns = [
+            (r"\\bbugün\\b|\\btoday\\b", 0),
+            (r"\\bdün\\b|\\byesterday\\b", 1),
+        ]
+        for pattern, days in relative_patterns:
+            if re.search(pattern, page_text):
+                posted = (NOW - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+                evidence = "İlan sayfasındaki göreli tarih etiketi"
                 break
-    posted = next((parse_posted_datetime(value) for value in candidates if parse_posted_datetime(value)), None)
+        if not posted:
+            match = re.search(r"\\b(\\d+)\\s*(?:gün|day)s?\\s*(?:önce|ago)\\b", page_text)
+            if match:
+                days = int(match.group(1))
+                posted = (NOW - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+                evidence = "İlan sayfasındaki göreli tarih etiketi"
+
     title = ""
     company = ""
     district = ""
@@ -122,7 +170,7 @@ def extract_job_page(url: str):
                     break
     return {
         "posted": posted,
-        "evidence": evidence or "İlan sayfasında datePosted alanı bulunamadı",
+        "evidence": evidence or "İlan sayfasında yayın tarihi alanı bulunamadı",
         "title": title,
         "company": company,
         "district": district,
