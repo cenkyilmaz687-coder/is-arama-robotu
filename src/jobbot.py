@@ -362,6 +362,64 @@ def discover_google(platform):
             continue
     return found
 
+def native_search_url(platform, role):
+    name = platform["name"]
+    if name == "LinkedIn":
+        return "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search", {"keywords": role, "location": "Istanbul, Turkey", "f_TPR": "r86400", "sortBy": "DD", "start": 0}
+    if name == "Kariyer.net":
+        return "https://www.kariyer.net/is-ilanlari", {"kw": role, "ct": 6}
+    if name == "Indeed":
+        return "https://tr.indeed.com/jobs", {"q": role, "l": "Istanbul", "fromage": 1}
+    if name == "Eleman.net":
+        return "https://www.eleman.net/is-ilanlari/istanbul", {"aranan": role}
+    if name == "Secretcv":
+        return "https://www.secretcv.com/is-ilanlari/istanbul/" + slugify_tr(role) + "-is-ilanlari", {}
+    if name == "Yenibiriş":
+        return "https://www.yenibiris.com/is-ilanlari/" + slugify_tr(role), {}
+    return None, {}
+
+def discover_native_platform(platform):
+    found, seen, diagnostics = [], set(), []
+    roles = CONFIG["roles"] if platform["name"] == "Yenibiriş" else ROLE_QUERY_GROUPS
+    for role in roles:
+        url, params = native_search_url(platform, role)
+        if not url:
+            continue
+        try:
+            response = SESSION.get(url, params=params, timeout=REQUEST_TIMEOUT, allow_redirects=True)
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, "html.parser")
+            links_before = len(soup.find_all("a", href=True))
+            matched = 0
+            for anchor in soup.find_all("a", href=True):
+                href = anchor.get("href", "").strip()
+                if href.startswith("/"):
+                    host = urlsplit(response.url).hostname or urlsplit(url).hostname
+                    href = "https://" + host + href
+                if not candidate_belongs_to_platform(href, platform):
+                    continue
+                title = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+                if not title or not title_matches_target(title):
+                    continue
+                if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+                    continue
+                card = anchor
+                card_text = ""
+                for _ in range(5):
+                    if card.parent:
+                        card = card.parent
+                        card_text = card.get_text(" ", strip=True)
+                        if len(card_text) > len(title) + 20:
+                            break
+                key = canonical_url(href)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({"title": title, "link": href, "summary": card_text[:700], "listing_posted": parse_listing_date(card_text), "discovery_method": platform["name"] + " açık arama sayfası"})
+                    matched += 1
+            diagnostics.append("HTTP " + str(response.status_code) + ", HTML " + str(len(response.text)) + ", link " + str(links_before) + ", eşleşme " + str(matched))
+        except requests.RequestException as exc:
+            diagnostics.append(type(exc).__name__ + ": " + str(exc)[:120])
+    return found, diagnostics
 def discover_candidates():
     candidates = {}
     checks = []
