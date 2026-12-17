@@ -457,6 +457,9 @@ def discover_native_platform(platform):
             diagnostics.append("HTTP " + str(response.status_code) + ", HTML " + str(len(response.text)) + ", link " + str(links_before) + ", eşleşme " + str(matched))
         except requests.RequestException as exc:
             diagnostics.append(type(exc).__name__ + ": " + str(exc)[:120])
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (401, 403, 429):
+                break
     return found, diagnostics
 def discover_candidates():
     candidates = {}
