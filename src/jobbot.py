@@ -483,7 +483,7 @@ def fetch_results():
                     reasons["İlan sayfasında veya platform sonuç kartında yayın tarihi bulunamadı"] = reasons.get("İlan sayfasında veya platform sonuç kartında yayın tarihi bulunamadı", 0) + 1
                     continue
                 if not page["posted"] and item.get("listing_posted"):
-                    page["evidence"] = item.get("discovery_method", "Platform sonuç kartı") + " tarih etiketi
+                    page["evidence"] = item.get("discovery_method", "Platform sonuç kartı") + " tarih etiketi"
                 verified += 1
                 # When the source provides only a date, include today's and yesterday's
                 # publication dates; do not pretend an exact posting time is available.
