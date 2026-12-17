@@ -214,11 +214,17 @@ def extract_job_page(url: str, candidate_title: str = ""):
     }
 
 def build_query(role: str, platform: dict) -> str:
-    # Bing's RSS search does not reliably honor site:domain/path scopes.
-    # Search the whole verified platform domain; enforce the real job-detail
-    # hostname/path and target-title checks locally in candidate_belongs_to_platform.
+    # Search grouped role families to keep public discovery fast.
     domain = platform["domain"]
-    return f'site:{domain} "{role}" {CONFIG["location"]} iş ilanı'
+    return f'site:{domain} ({role}) {CONFIG["location"]} iş ilanı'
+
+ROLE_QUERY_GROUPS = [
+    '"Satış Sonrası Hizmetler" OR "After Sales" OR "Satış Sonrası Uzmanı"',
+    '"Garanti Uzmanı" OR "Garanti İşlemleri" OR "Warranty"',
+    '"Yedek Parça Uzmanı" OR "Yedek Parça Sorumlusu" OR "Spare Parts"',
+    '"Servis Planlama" OR "Servis Operasyonları" OR "Teknik Servis"',
+    '"Müşteri Hizmetleri" OR "Müşteri Temsilcisi" OR "Çağrı Merkezi" OR "CRM Uzmanı"',
+]
 
 def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
     parts = urlsplit(url)
@@ -327,8 +333,8 @@ def discover_google(platform):
     """Public Google HTML search fallback; blocked responses are reported, never bypassed."""
     found = []
     queries = [
-        f'site:{platform["domain"]} "{role}" İstanbul iş ilanı'
-        for role in CONFIG["roles"]
+        f'site:{platform["domain"]} ({role}) İstanbul iş ilanı'
+        for role in ROLE_QUERY_GROUPS
     ]
     seen = set()
     for query in queries:
@@ -363,7 +369,7 @@ def discover_candidates():
         errors = []
         rss_count = 0
         examples = []
-        for role in CONFIG["roles"]:
+        for role in ROLE_QUERY_GROUPS:
             query = build_query(role, platform)
             rss_url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
             try:
