@@ -2,6 +2,13 @@ name: Daily Istanbul Job Report
 
 on:
   workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/**"
+      - "config/**"
+      - ".github/workflows/daily_report.yml"
+      - "requirements.txt"
   schedule:
     - cron: "0 6 * * *"
 
