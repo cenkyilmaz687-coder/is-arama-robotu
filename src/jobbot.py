@@ -100,9 +100,27 @@ def normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 def title_matches_target(title: str) -> bool:
+    """Broad CV-aligned title matching; avoid requiring exact configured title wording."""
     normalized = normalize_text(title)
+    aliases = (
+        "satis sonrasi", "after sales", "after-sales",
+        "garanti", "warranty", "yedek parca", "spare parts",
+        "servis planlama", "service planning", "servis operasyon",
+        "service operations", "teknik servis", "teknik destek",
+        "technical support", "teknik musteri", "musteri hizmet",
+        "musteri temsilci", "musteri danisman", "customer service",
+        "customer support", "cagri merkezi", "call center",
+        "gelen cagri", "inbound", "crm", "musteri iliskileri",
+        "bakim sozlesme", "maintenance contract", "satis destek",
+        "sales support", "teklif uzman", "teklif operasyon",
+        "servis danisman", "servis kabul", "atolye planlama",
+        "tahsilat uzman", "cari hesap", "alacak takip",
+        "parca satis", "parca operasyon", "parca planlama",
+    )
+    if any(alias in normalized for alias in aliases):
+        return True
     roles = [normalize_text(x) for x in CONFIG["roles"]]
-    return any(role in normalized or normalized in role for role in roles if len(role) > 5)
+    return any(role in normalized for role in roles if len(role) > 5)
 
 def looks_like_job_page(soup, job, candidate_title: str) -> bool:
     h1 = soup.find("h1")
@@ -635,8 +653,23 @@ def discover_apify_platform(platform):
     for item in items:
         if not isinstance(item, dict):
             continue
-        title = str(item.get("title") or item.get("jobTitle") or item.get("job_title") or "").strip()
-        url = str(item.get("url") or item.get("jobUrl") or item.get("job_url") or item.get("link") or item.get("jobLink") or "").strip()
+        # Actor schemas differ; accept common aliases and nested job/result payloads.
+        record = item
+        for nested_key in ("job", "data", "result", "listing", "attributes"):
+            nested = record.get(nested_key) if isinstance(record, dict) else None
+            if isinstance(nested, dict):
+                record = {**item, **nested}
+        def first_value(keys):
+            for key in keys:
+                value = record.get(key)
+                if value not in (None, ""):
+                    if isinstance(value, dict):
+                        value = value.get("name") or value.get("value") or value.get("url")
+                    if value not in (None, ""):
+                        return str(value).strip()
+            return ""
+        title = first_value(("title", "jobTitle", "job_title", "position", "positionTitle", "name", "職位"))
+        url = first_value(("url", "jobUrl", "job_url", "link", "jobLink", "detailUrl", "job_url_link", "canonicalUrl"))
         if not title or not url or not candidate_belongs_to_platform(url, platform):
             continue
         if not title_matches_target(title):
@@ -650,15 +683,15 @@ def discover_apify_platform(platform):
 
         # Prefer first publication dates. Never substitute refreshed dates or deadlines.
         date_fields = (
-            ("firstPublishedAt", "datePosted", "postedDate", "postedAt", "posted_at")
+            ("firstPublishedAt", "datePosted", "postedDate", "postedAt", "posted_at", "publishedAt", "publishedDate", "createdAt")
             if name == "Kariyer.net" else
-            ("datePosted", "postedAt", "posted_at", "date_posted", "postedDate", "publishedAt")
+            ("datePosted", "postedAt", "posted_at", "date_posted", "postedDate", "publishedAt", "publishedDate", "createdAt")
         )
-        raw_date = next((item.get(k) for k in date_fields if item.get(k)), None)
+        raw_date = next((record.get(k) for k in date_fields if record.get(k)), None)
         posted = parse_posted_datetime(raw_date)
-        company = str(item.get("companyName") or item.get("company_name") or item.get("company") or item.get("employer") or "")
-        location = str(item.get("locality") or item.get("location") or item.get("city") or item.get("district") or "")
-        summary = str(item.get("description") or item.get("jobDescription") or item.get("descriptionText") or item.get("description_text") or item.get("summary") or "")
+        company = first_value(("companyName", "company_name", "company", "employer", "organization", "companyTitle"))
+        location = first_value(("locality", "location", "city", "district", "locationName", "cityName"))
+        summary = first_value(("description", "jobDescription", "descriptionText", "description_text", "summary", "text"))
         found.append({
             "title": title, "link": url, "summary": summary[:1200],
             "listing_posted": posted,
