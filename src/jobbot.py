@@ -224,11 +224,26 @@ def build_query(role: str, platform: dict) -> str:
     return f'site:{domain} ({role}) {CONFIG["location"]} iş ilanı'
 
 ROLE_QUERY_GROUPS = [
-    '"Satış Sonrası Hizmetler" OR "After Sales" OR "Satış Sonrası Uzmanı"',
-    '"Garanti Uzmanı" OR "Garanti İşlemleri" OR "Warranty"',
+    '"Satış Sonrası Hizmetleri" OR "Satış Sonrası Hizmetler Uzmanı" OR "After Sales"',
+    '"Satış Sonrası Hizmetler Yetkilisi" OR "Satış Sonrası Hizmetler Sorumlusu"',
+    '"Garanti Uzmanı" OR "Garanti İşlemleri Uzmanı" OR "Warranty Specialist"',
+    '"Garanti Sorumlusu" OR "Garanti Takip" OR "Garanti Operasyon"',
     '"Yedek Parça Uzmanı" OR "Yedek Parça Sorumlusu" OR "Spare Parts"',
-    '"Servis Planlama" OR "Servis Operasyonları" OR "Teknik Servis"',
-    '"Müşteri Hizmetleri" OR "Müşteri Temsilcisi" OR "Çağrı Merkezi" OR "CRM Uzmanı"',
+    '"Yedek Parça Satış" OR "Parça Operasyon" OR "Parça Planlama"',
+    '"Servis Planlama Uzmanı" OR "Servis Planlama Sorumlusu" OR "Service Planning"',
+    '"Servis Operasyonları Uzmanı" OR "Servis Operasyon Sorumlusu"',
+    '"Teknik Servis Planlama" OR "Teknik Servis Operasyon"',
+    '"Teknik Müşteri Hizmetleri" OR "Teknik Destek Uzmanı"',
+    '"Müşteri Hizmetleri Uzmanı" OR "Müşteri Hizmetleri Yetkilisi"',
+    '"Müşteri Temsilcisi" OR "Müşteri Danışmanı" OR "Customer Service"',
+    '"Çağrı Merkezi Müşteri Temsilcisi" OR "Gelen Çağrı" OR "Inbound"',
+    '"CRM Uzmanı" OR "CRM Yetkilisi" OR "Müşteri İlişkileri"',
+    '"Bakım Sözleşmeleri Uzmanı" OR "Bakım Anlaşmaları" OR "Maintenance Contract"',
+    '"Satış Destek Uzmanı" OR "Satış Operasyon Uzmanı"',
+    '"Teknik Satış Destek" OR "Teklif Uzmanı" OR "Teklif Operasyon"',
+    '"Tahsilat Uzmanı" OR "Cari Hesap Uzmanı" OR "Alacak Takip"',
+    '"Servis Danışmanı" OR "Servis Kabul" OR "Atölye Planlama"',
+    '"Operasyon Uzmanı" OR "Operasyon Yetkilisi" müşteri servis garanti yedek parça',
 ]
 
 def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
@@ -462,11 +477,13 @@ def discover_native_platform(platform):
                 break
     return found, diagnostics
 def discover_kariyer_api(platform):
-    """Kariyer.net'in herkese açık aday JSON servisini kullanır; HTML engelini aşmaya çalışmaz."""
+    """Kariyer.net'in belgelenmiş, herkese açık JSON arama servisi."""
     endpoint = "https://candidatewebapigw.kariyer.net/search"
     found, seen, diagnostics = [], set(), []
     page_size = 2000
     max_pages = 100
+    title_count = istanbul_count = dated_count = 0
+    samples = []
     for page_no in range(1, max_pages + 1):
         try:
             response = SESSION.post(
@@ -480,49 +497,66 @@ def discover_kariyer_api(platform):
             payload = response.json()
             items = payload.get("data", {}).get("jobs", {}).get("items")
             if not isinstance(items, list):
-                raise ValueError("JSON yanıtında data.jobs.items alanı bulunamadı")
-            matched = 0
+                raise ValueError("Beklenen data.jobs.items alanı bulunamadı")
+            matched_page = 0
             for item in items:
-                title = re.sub(r"\\s+", " ", str(item.get("title") or "")).strip()
+                title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()
                 if not title or not title_matches_target(title):
                     continue
+                title_count += 1
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                     continue
                 locations = item.get("locations") or []
-                location_text = str(item.get("locationText") or item.get("allLocations") or "")
-                location_names = " ".join(str(x.get("cityName") or "") for x in locations if isinstance(x, dict))
-                location_all = normalize_text(location_text + " " + location_names)
+                location_text = str(item.get("locationText") or "")
+                all_locations = str(item.get("allLocations") or "")
+                location_names = " ".join(
+                    str(x.get("cityName") or x.get("countryName") or "")
+                    for x in locations if isinstance(x, dict)
+                )
+                location_all = normalize_text(" ".join((location_text, all_locations, location_names)))
                 if "istanbul" not in location_all:
                     continue
+                istanbul_count += 1
+                raw_date = item.get("showTime") or item.get("postingDate")
+                posted = parse_posted_datetime(raw_date)
+                if not posted:
+                    continue
+                dated_count += 1
                 path = str(item.get("jobUrl") or "").strip()
-                if not path.startswith("/") or path.startswith("//"):
+                if not path.startswith("/") or path.startswith("//") or path.startswith("/\\"):
                     continue
                 url = "https://www.kariyer.net" + path
                 key = canonical_url(url)
                 if key in seen:
                     continue
                 seen.add(key)
-                raw_date = item.get("showTime") or item.get("postingDate")
-                posted = parse_posted_datetime(raw_date)
-                if not posted:
-                    continue
                 company = str(item.get("companyName") or "")
                 found.append({
                     "title": title, "link": url,
-                    "summary": "Kariyer.net herkese açık ilan API kaydı; " + location_text,
+                    "summary": "Kariyer.net açık JSON ilan kaydı; " + (location_text or all_locations),
                     "listing_posted": posted,
-                    "listing_posted_exact": bool(re.search(r"T\\d{2}:\\d{2}", str(item.get("showTime") or ""))),
-                    "company": company, "district": location_text,
+                    "listing_posted_exact": bool(re.search(r"T\d{2}:\d{2}", str(item.get("showTime") or ""))),
+                    "company": company, "district": location_text or all_locations,
                     "discovery_method": "Kariyer.net açık JSON ilan servisi",
                 })
-                matched += 1
-            diagnostics.append(f"API sayfa {page_no}: {len(items)} kayıt, İstanbul/hedef eşleşmesi {matched}")
+                matched_page += 1
+                if len(samples) < 5:
+                    samples.append(title)
+            diagnostics.append(
+                f"API sayfa {page_no}: {len(items)} kayıt; hedef başlık {title_count}, "
+                f"İstanbul {istanbul_count}, tarihli {dated_count}, eklenen {len(found)}"
+            )
             if len(items) < page_size:
                 break
             time.sleep(0.2)
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-            diagnostics.append(f"API sayfa {page_no}: {type(exc).__name__}: {str(exc)[:140]}")
+            diagnostics.append(f"API sayfa {page_no}: {type(exc).__name__}: {str(exc)[:160]}")
             break
+    diagnostics.append(
+        "Toplam kontrol: hedef başlık=" + str(title_count) +
+        ", İstanbul=" + str(istanbul_count) + ", tarihli=" + str(dated_count) +
+        ", örnek=" + " | ".join(samples)
+    )
     return found, diagnostics
 
 def discover_candidates():
