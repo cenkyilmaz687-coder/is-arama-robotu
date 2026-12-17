@@ -3,8 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
@@ -66,13 +65,6 @@ def fetch_results():
                         continue
                     if "istanbul" not in combined and "istanbul" not in query.lower():
                         continue
-                    pub_date = exact_date_in_text(f"{title} {summary}")
-                    date_status = "Doğrulanamadı"
-                    if pub_date:
-                        if CUTOFF <= pub_date <= NOW:
-                            date_status = "Metinde son 24 saat tarih ibaresi var; ilan sayfasında teyit gerekli"
-                        else:
-                            date_status = "Son 24 saat dışında veya tarih eski"
                     discovered_count += 1
                     pub_date = exact_datetime_in_text(f"{title} {summary}")
                     if not pub_date:
