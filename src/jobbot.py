@@ -108,7 +108,12 @@ def looks_like_job_page(soup, job, candidate_title: str) -> bool:
         return True
     h1 = soup.find("h1")
     page_title = h1.get_text(" ", strip=True) if h1 else candidate_title
-    if not title_matches_target(page_title) and not title_matches_target(candidate_title):
+    if "is ilanlari" in normalize_text(page_title):
+        return False
+    if h1:
+        if not title_matches_target(page_title):
+            return False
+    elif not title_matches_target(candidate_title):
         return False
     text = normalize_text(soup.get_text(" ", strip=True))
     markers = (
@@ -482,6 +487,29 @@ def discover_candidates():
         diagnostics = "; ".join(native_diagnostics[:3] + errors)
         checks.append({"Kaynak": platform["name"], "Keşfedilen Aday": total, "RSS Örnek Başlıklar": " | ".join(examples), "Sayfa Kontrolü": 0, "Tarih Doğrulandı": 0, "Son 24 Saat": 0, "Erişim / Tarih Sorunu": diagnostics, "Kontrol Durumu": status, "_errors": errors})
     return candidates, checks
+def cv_match_score(title: str, evidence_text: str):
+    text_value = normalize_text(title + " " + evidence_text)
+    title_value = normalize_text(title)
+    core_roles = ("satis sonrasi", "garanti", "yedek parca", "servis planlama", "servis operasyon")
+    service_roles = ("musteri hizmet", "musteri temsilci", "cagri merkezi", "crm", "teknik musteri")
+    if any(term in title_value for term in core_roles):
+        score = 82
+        family = "Satış sonrası / servis / garanti / yedek parça deneyimiyle doğrudan örtüşüyor"
+    elif any(term in title_value for term in service_roles):
+        score = 76
+        family = "Müşteri hizmetleri / gelen hatlar / CRM deneyimiyle örtüşüyor"
+    else:
+        score = 66
+        family = "Hedeflenen operasyon ve müşteri süreçleri grubunda"
+    skills = ("sap", "c4c", "dynomo", "crm", "garanti", "yedek parca", "servis planlama",
+              "stok", "fatura", "teklif", "gelen hat", "servis emri", "tahsilat")
+    matched = [skill for skill in skills if skill in text_value]
+    score = min(98, score + min(16, len(matched) * 2))
+    reason = family
+    if matched:
+        reason += "; eşleşen içerik: " + ", ".join(matched[:6])
+    return score, reason
+
 def fetch_results():
     candidates, checks = discover_candidates()
     by_platform = {p["name"]: [] for p in CONFIG["platforms"]}
@@ -503,12 +531,15 @@ def fetch_results():
         reasons = {}
         for item in items:
             try:
-                if item.get("listing_posted") and item.get("discovery_method") not in ("Bing RSS", "DuckDuckGo", "Google"):
-                    page = {"is_job": True, "posted": item["listing_posted"], "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi", "title": item["title"], "company": "", "district": "", "final_url": item["url"]}
-                    visited += 1
-                else:
+                try:
                     page = extract_job_page(item["url"], item["title"])
                     visited += 1
+                except requests.HTTPError as exc:
+                    if item.get("listing_posted") and item.get("discovery_method") not in ("Bing RSS", "DuckDuckGo", "Google"):
+                        page = {"is_job": True, "posted": item["listing_posted"], "evidence": item.get("discovery_method", "Platform arama kartı") + " yayın tarihi etiketi (detay sayfası erişilemedi)", "title": item["title"], "company": "", "district": "", "final_url": item["url"]}
+                        visited += 1
+                    else:
+                        raise
                 if not page.get("is_job"):
                     reasons["İlan olmayan sayfa / arama sonucu"] = reasons.get("İlan olmayan sayfa / arama sonucu", 0) + 1
                     continue
@@ -528,6 +559,8 @@ def fetch_results():
                 title = page["title"] or item["title"]
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                     continue
+                match_text = " ".join((item.get("summary", ""), page.get("content", "")))
+                score, match_reason = cv_match_score(title, match_text)
                 rows.append({
                     "Pozisyon": title,
                     "Şirket": page["company"],
@@ -537,9 +570,9 @@ def fetch_results():
                     "Yayın Tarihi": posted.strftime("%d.%m.%Y"),
                     "Tarih Kanıtı": page["evidence"],
                     "Tarih Durumu": "İş ilanı sayfasından yayın tarihi doğrulandı; saat zorunlu değil",
-                    "CV Uyum Puanı": "",
-                    "Eşleşme Gerekçesi": "İlan başlığı hedef rol aramasıyla eşleşti; görev ve şartlar insan kontrolünden geçirilmeli.",
-                    "CV'de Öne Çıkarılacak Deneyim": "İlandaki şartlarla örtüşüyorsa satış sonrası hizmet, servis planlama, garanti/yedek parça, SAP/C4C, CRM ve gelen hatlar deneyimi.",
+                    "CV Uyum Puanı": f"{score}/100 (kural bazlı)",
+                    "Eşleşme Gerekçesi": match_reason + "; görev ve şartlar insan kontrolünden geçirilmeli.",
+                    "CV'de Öne Çıkarılacak Deneyim": "Aksa Jeneratör satış sonrası, servis planlama, garanti/yedek parça, SAP/C4C ve CRM; Aksa Çözüm Merkezi gelen hatlar deneyimi."
                 })
             except requests.HTTPError as exc:
                 status = getattr(exc.response, "status_code", "HTTP")
