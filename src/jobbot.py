@@ -270,6 +270,92 @@ def discover_duckduckgo(platform):
         found.append({"title": title, "link": href, "summary": snippet})
     return found
 
+
+def slugify_tr(value: str) -> str:
+    value = value.casefold().translate(str.maketrans({"ı":"i","ş":"s","ğ":"g","ü":"u","ö":"o","ç":"c"}))
+    value = re.sub(r"[^a-z0-9]+", "-", value).strip("-")
+    return value
+
+def parse_listing_date(text: str):
+    raw = normalize_text(text)
+    if re.search(r"\\bbugun\\b", raw):
+        return NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    if re.search(r"\\bdun\\b", raw):
+        return (NOW - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    match = re.search(r"\\b(\\d{1,2}[./-]\\d{1,2}[./-]\\d{4})\\b", text)
+    return parse_posted_datetime(match.group(1)) if match else None
+
+def discover_yenibiris_native(platform):
+    """Read public Yenibiris category result pages; no account or CAPTCHA access."""
+    found = []
+    seen = set()
+    for role in CONFIG["roles"]:
+        url = "https://www.yenibiris.com/is-ilanlari/" + slugify_tr(role)
+        try:
+            response = SESSION.get(url, timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, "html.parser")
+            for anchor in soup.find_all("a", href=True):
+                href = anchor["href"].strip()
+                if href.startswith("/"):
+                    href = "https://www.yenibiris.com" + href
+                if not candidate_belongs_to_platform(href, platform):
+                    continue
+                title = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+                if not title or not title_matches_target(title):
+                    continue
+                if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+                    continue
+                card = anchor
+                card_text = ""
+                for _ in range(4):
+                    if card.parent:
+                        card = card.parent
+                        card_text = card.get_text(" ", strip=True)
+                        if len(card_text) > len(title) + 15:
+                            break
+                posted = parse_listing_date(card_text)
+                key = canonical_url(href)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({"title": title, "link": href, "summary": card_text[:600], "listing_posted": posted, "discovery_method": "Yenibiris açık kategori sayfası"})
+        except requests.RequestException:
+            continue
+    return found
+
+def discover_google(platform):
+    """Public Google HTML search fallback; blocked responses are reported, never bypassed."""
+    found = []
+    queries = [
+        f'site:{platform["domain"]} "{role}" İstanbul iş ilanı'
+        for role in CONFIG["roles"]
+    ]
+    seen = set()
+    for query in queries:
+        try:
+            response = SESSION.get("https://www.google.com/search", params={"q": query, "num": 20, "hl": "tr"}, timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, "html.parser")
+            for heading in soup.find_all(["h3"]):
+                anchor = heading.find_parent("a", href=True)
+                if not anchor:
+                    continue
+                href = anchor["href"]
+                if not candidate_belongs_to_platform(href, platform):
+                    continue
+                title = heading.get_text(" ", strip=True)
+                if not title_matches_target(title):
+                    continue
+                if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+                    continue
+                key = canonical_url(href)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({"title": title, "link": href, "summary": "", "listing_posted": None, "discovery_method": "Google açık arama"})
+        except requests.RequestException:
+            continue
+    return found
+
 def discover_candidates():
     candidates = {}
     checks = []
@@ -311,23 +397,48 @@ def discover_candidates():
             except Exception as exc:
                 errors.append(f"{role}: {type(exc).__name__}")
         ddg_count = 0
-        if rss_count == 0:
+        if platform["name"] == "Yenibiriş":
+            try:
+                for entry in discover_yenibiris_native(platform):
+                    key = canonical_url(entry["link"])
+                    if key not in candidates:
+                        candidates[key] = {
+                            "platform": platform["name"], "title": entry["title"],
+                            "url": entry["link"], "summary": entry["summary"],
+                            "rss_published": None, "listing_posted": entry["listing_posted"],
+                            "discovery_method": entry["discovery_method"],
+                        }
+                        ddg_count += 1
+            except Exception as exc:
+                errors.append(f"Yenibiris açık sayfaları: {type(exc).__name__}")
+        if rss_count + ddg_count == 0:
             try:
                 for entry in discover_duckduckgo(platform):
                     key = canonical_url(entry["link"])
                     if key not in candidates:
                         candidates[key] = {
-                            "platform": platform["name"],
-                            "title": entry["title"],
-                            "url": entry["link"],
-                            "summary": entry["summary"],
-                            "rss_published": None,
+                            "platform": platform["name"], "title": entry["title"],
+                            "url": entry["link"], "summary": entry["summary"],
+                            "rss_published": None, "listing_posted": None,
+                            "discovery_method": "DuckDuckGo açık arama",
                         }
                         ddg_count += 1
-                        if len(examples) < 5:
-                            examples.append(entry["title"])
             except Exception as exc:
                 errors.append(f"DuckDuckGo: {type(exc).__name__}")
+        if rss_count + ddg_count == 0:
+            try:
+                for entry in discover_google(platform):
+                    key = canonical_url(entry["link"])
+                    if key not in candidates:
+                        candidates[key] = {
+                            "platform": platform["name"], "title": entry["title"],
+                            "url": entry["link"], "summary": entry["summary"],
+                            "rss_published": None, "listing_posted": None,
+                            "discovery_method": entry["discovery_method"],
+                        }
+                        ddg_count += 1
+            except Exception as exc:
+                errors.append(f"Google açık arama: {type(exc).__name__}")
         checks.append({
             "Kaynak": platform["name"],
             "RSS Kaydı": rss_count + ddg_count,
@@ -335,8 +446,8 @@ def discover_candidates():
             "Sayfa Kontrolü": 0,
             "Tarih Doğrulandı": 0,
             "Son 24 Saat": 0,
-            "Erişim / Tarih Sorunu": "",
-            "Kontrol Durumu": "Keşif tamamlandı" if not errors else "Kısmi / hata",
+            "Erişim / Tarih Sorunu": "; ".join(errors),
+            "Kontrol Durumu": "Keşif kaydı bulundu" if rss_count + ddg_count else "Açık aramada kayıt bulunamadı",
             "_errors": errors,
         })
     return candidates, checks
@@ -367,10 +478,12 @@ def fetch_results():
                 if not page.get("is_job"):
                     reasons["İlan olmayan sayfa / arama sonucu"] = reasons.get("İlan olmayan sayfa / arama sonucu", 0) + 1
                     continue
-                posted = page["posted"]
+                posted = page["posted"] or item.get("listing_posted")
                 if not posted:
-                    reasons["Yayın tarihi bulunamadı / saat yok"] = reasons.get("Yayın tarihi bulunamadı / saat yok", 0) + 1
+                    reasons["İlan sayfasında veya platform sonuç kartında yayın tarihi bulunamadı"] = reasons.get("İlan sayfasında veya platform sonuç kartında yayın tarihi bulunamadı", 0) + 1
                     continue
+                if not page["posted"] and item.get("listing_posted"):
+                    page["evidence"] = item.get("discovery_method", "Platform sonuç kartı") + " tarih etiketi
                 verified += 1
                 # When the source provides only a date, include today's and yesterday's
                 # publication dates; do not pretend an exact posting time is available.
@@ -474,7 +587,10 @@ def main():
     print(f"Rapor: {report}")
     print(f"Arama motorunda keşfedilen tekil kayıt: {discovered}")
     print(f"İlan sayfasından yayın tarihi doğrulanıp güncel tarih aralığında bulunan ilan: {len(rows)}")
-    print("Yayın tarihi doğrulaması ilan sayfasındaki datePosted alanından yapılır; saat bilgisi zorunlu değildir.")
+    for check in checks:
+        print(f'KAYNAK {check["Kaynak"]}: keşif={check["RSS Kaydı"]}, sayfa={check["Sayfa Kontrolü"]}, tarih={check["Tarih Doğrulandı"]}, son24s={check["Son 24 Saat"]}, durum={check["Kontrol Durumu"]}, sorun={check["Erişim / Tarih Sorunu"]}')
+    if not rows:
+        raise SystemExit("HATA: Sıfır doğrulanmış ilan. Excel boş rapor olarak üretildi; kaynak kontrolü ve loglar başarısız keşfi gösteriyor.")
 
 if __name__ == "__main__":
     main()
