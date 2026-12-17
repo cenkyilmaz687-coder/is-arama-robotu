@@ -87,7 +87,15 @@
     "Müdür",
     "Direktör",
     "Koordinatör",
-    "Yönetici"
+    "Yönetici",
+    "Almanca",
+    "Felemenkçe",
+    "Hollandaca",
+    "Fransızca",
+    "İtalyanca",
+    "Rusça",
+    "Arapça",
+    "İngilizce"
   ],
   "privacy_note": "No CV, personal identifiers, credentials, or private data belong in this public repository."
 }
