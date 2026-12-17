@@ -214,8 +214,11 @@ def extract_job_page(url: str, candidate_title: str = ""):
     }
 
 def build_query(role: str, platform: dict) -> str:
-    scope = platform.get("search_scope") or platform["domain"]
-    return f'site:{scope} "{role}" "{CONFIG["location"]}"'
+    # Bing's RSS search does not reliably honor site:domain/path scopes.
+    # Search the whole verified platform domain; enforce the real job-detail
+    # hostname/path and target-title checks locally in candidate_belongs_to_platform.
+    domain = platform["domain"]
+    return f'site:{domain} "{role}" {CONFIG["location"]} iş ilanı'
 
 def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
     parts = urlsplit(url)
