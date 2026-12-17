@@ -388,7 +388,7 @@ def native_search_url(platform, role):
 
 def discover_native_platform(platform):
     found, seen, diagnostics = [], set(), []
-    roles = CONFIG["roles"]
+    roles = CONFIG["roles"] if platform["name"] in ("Eleman.net", "Secretcv", "Yenibiriş") else ROLE_QUERY_GROUPS
     for role in roles:
         url, params = native_search_url(platform, role)
         if not url:
