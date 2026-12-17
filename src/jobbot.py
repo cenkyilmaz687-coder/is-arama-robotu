@@ -288,6 +288,9 @@ def parse_listing_date(text: str):
         return NOW.replace(hour=0, minute=0, second=0, microsecond=0)
     if re.search(r"\\bdun\\b", raw):
         return (NOW - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    relative = re.search(r"\\b(\\d+)\\s*(?:gun|day)s?\\s*(?:once|ago)\\b", raw)
+    if relative:
+        return (NOW - timedelta(days=int(relative.group(1)))).replace(hour=0, minute=0, second=0, microsecond=0)
     match = re.search(r"\\b(\\d{1,2}[./-]\\d{1,2}[./-]\\d{4})\\b", text)
     return parse_posted_datetime(match.group(1)) if match else None
 
@@ -380,7 +383,7 @@ def native_search_url(platform, role):
 
 def discover_native_platform(platform):
     found, seen, diagnostics = [], set(), []
-    roles = CONFIG["roles"] if platform["name"] == "Yenibiriş" else ROLE_QUERY_GROUPS
+    roles = CONFIG["roles"] if platform["name"] in ("Yenibiriş", "Secretcv") else ROLE_QUERY_GROUPS
     for role in roles:
         url, params = native_search_url(platform, role)
         if not url:
