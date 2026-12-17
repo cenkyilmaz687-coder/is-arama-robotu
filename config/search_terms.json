@@ -31,7 +31,8 @@
       "domain": "eleman.net",
       "search_scope": "eleman.net/is-ilani",
       "job_path_prefixes": [
-        "/is-ilani/"
+        "/is-ilani/",
+        "/ilan/"
       ]
     },
     {
@@ -39,8 +40,7 @@
       "domain": "secretcv.com",
       "search_scope": "secretcv.com/is-ilani",
       "job_path_prefixes": [
-        "/is-ilani/",
-        "/ilan/"
+        "/"
       ]
     },
     {
