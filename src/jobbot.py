@@ -5,7 +5,7 @@ import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote_plus, urlsplit, urlunsplit
+from urllib.parse import quote_plus, urlsplit, urlunsplit, parse_qs
 from zoneinfo import ZoneInfo
 
 import feedparser
@@ -229,6 +229,47 @@ def candidate_belongs_to_platform(url: str, platform: dict) -> bool:
     path = parts.path.lower()
     return any(path.startswith(prefix.lower()) for prefix in platform.get("job_path_prefixes", []))
 
+def discover_duckduckgo(platform):
+    # Secondary discovery path: DuckDuckGo HTML results, used when Bing RSS
+    # returns no candidates for a source. No login or CAPTCHA bypass is used.
+    roles = [
+        '"Satış Sonrası Hizmetler" uzmanı',
+        '"Garanti Uzmanı" OR "Garanti İşlemleri"',
+        '"Yedek Parça Uzmanı" OR "Yedek Parça Sorumlusu"',
+        '"Servis Planlama" OR "Servis Operasyonları"',
+        '"Müşteri Hizmetleri Uzmanı" OR "Müşteri Temsilcisi"',
+        '"Çağrı Merkezi Müşteri Temsilcisi" OR "CRM Uzmanı"',
+    ]
+    query = f'site:{platform["domain"]} ({" OR ".join(roles)}) İstanbul iş ilanı'
+    response = SESSION.get(
+        "https://html.duckduckgo.com/html/",
+        params={"q": query},
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    found = []
+    for result in soup.select("a.result__a"):
+        title = result.get_text(" ", strip=True)
+        href = result.get("href", "")
+        if "duckduckgo.com/l/?" in href:
+            href = parse_qs(urlsplit(href).query).get("uddg", [href])[0]
+        if not title or not href:
+            continue
+        if not candidate_belongs_to_platform(href, platform):
+            continue
+        if not title_matches_target(title):
+            continue
+        if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+            continue
+        snippet_node = result.find_parent(class_="result")
+        snippet = ""
+        if snippet_node:
+            node = snippet_node.select_one(".result__snippet")
+            snippet = node.get_text(" ", strip=True) if node else ""
+        found.append({"title": title, "link": href, "summary": snippet})
+    return found
+
 def discover_candidates():
     candidates = {}
     checks = []
@@ -269,9 +310,27 @@ def discover_candidates():
                         rss_count += 1
             except Exception as exc:
                 errors.append(f"{role}: {type(exc).__name__}")
+        ddg_count = 0
+        if rss_count == 0:
+            try:
+                for entry in discover_duckduckgo(platform):
+                    key = canonical_url(entry["link"])
+                    if key not in candidates:
+                        candidates[key] = {
+                            "platform": platform["name"],
+                            "title": entry["title"],
+                            "url": entry["link"],
+                            "summary": entry["summary"],
+                            "rss_published": None,
+                        }
+                        ddg_count += 1
+                        if len(examples) < 5:
+                            examples.append(entry["title"])
+            except Exception as exc:
+                errors.append(f"DuckDuckGo: {type(exc).__name__}")
         checks.append({
             "Kaynak": platform["name"],
-            "RSS Kaydı": rss_count,
+            "RSS Kaydı": rss_count + ddg_count,
             "RSS Örnek Başlıklar": " | ".join(examples),
             "Sayfa Kontrolü": 0,
             "Tarih Doğrulandı": 0,
