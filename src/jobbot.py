@@ -403,7 +403,7 @@ def discover_native_platform(platform):
                     href = "https://" + host + href
                 if not candidate_belongs_to_platform(href, platform):
                     continue
-                title = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+                title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
                 if not title or not title_matches_target(title):
                     continue
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
@@ -446,7 +446,7 @@ def discover_candidates():
                     response = SESSION.get("https://www.bing.com/search?format=rss&q=" + quote_plus(query), timeout=REQUEST_TIMEOUT)
                     response.raise_for_status()
                     for entry in feedparser.parse(response.content).entries:
-                        title = re.sub(r"\\s+", " ", entry.get("title", "")).strip()
+                        title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
                         link = entry.get("link", "").strip()
                         if not title or not link or not candidate_belongs_to_platform(link, platform) or not title_matches_target(title): continue
                         if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]): continue
