@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -62,8 +61,6 @@ def fetch_results():
                         continue
                     combined = f"{title} {summary}".lower()
                     if any(word.lower() in title.lower() for word in CONFIG["excluded_titles"]):
-                        continue
-                    if "istanbul" not in combined and "istanbul" not in query.lower():
                         continue
                     discovered_count += 1
                     pub_date = exact_datetime_in_text(f"{title} {summary}")
