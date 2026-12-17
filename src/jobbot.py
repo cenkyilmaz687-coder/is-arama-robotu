@@ -104,25 +104,22 @@ def title_matches_target(title: str) -> bool:
     return any(role in normalized or normalized in role for role in roles if len(role) > 5)
 
 def looks_like_job_page(soup, job, candidate_title: str) -> bool:
-    if job:
-        return True
     h1 = soup.find("h1")
-    page_title = h1.get_text(" ", strip=True) if h1 else candidate_title
+    page_title = str(job.get("title") or "") if job else (h1.get_text(" ", strip=True) if h1 else candidate_title)
     if "is ilanlari" in normalize_text(page_title):
         return False
-    if h1:
-        if not title_matches_target(page_title):
-            return False
-    elif not title_matches_target(candidate_title):
+    if page_title and not title_matches_target(page_title):
         return False
+    if not page_title and not title_matches_target(candidate_title):
+        return False
+    if job:
+        return True
     text = normalize_text(soup.get_text(" ", strip=True))
     markers = (
         "basvuru", "is tanimi", "aranan nitelikler", "is ilan", "pozisyon",
         "calisma sekli", "aday", "cv gonder", "ise alim", "gorev ve sorumluluk",
         "apply", "job description", "qualifications", "employment"
     )
-    # Some job boards render sparse/dynamic HTML. A target-matching job title
-    # plus one job-specific marker is sufficient when no JSON-LD is available.
     return sum(1 for marker in markers if marker in text) >= 1
 
 def extract_job_page(url: str, candidate_title: str = ""):
