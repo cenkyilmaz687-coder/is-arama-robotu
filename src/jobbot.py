@@ -483,7 +483,7 @@ def discover_candidates():
         else:
             status = "Aday bulundu" if total else "Açık aramada aday bulunamadı"
         diagnostics = "; ".join(native_diagnostics[:3] + errors)
-        checks.append({"Kaynak": platform["name"], "Keşfedilen Aday": total, "RSS Örnek Başlıklar": " | ".join(examples), "Sayfa Kontrolü": 0, "Tarih Doğrulandı": 0, "Son 24 Saat": 0, "Erişim / Tarih Sorunu": diagnostics, "Kontrol Durumu": status, "_errors": errors})
+        checks.append({"Kaynak": platform["name"], "Keşfedilen Aday": total, "Örnek İlanlar": " | ".join(examples), "Sayfa Kontrolü": 0, "Tarih Doğrulandı": 0, "Son 24 Saat": 0, "Erişim / Tarih Sorunu": diagnostics, "Kontrol Durumu": status, "_errors": errors})
     return candidates, checks
 def cv_match_score(title: str, evidence_text: str):
     text_value = normalize_text(title + " " + evidence_text)
@@ -639,9 +639,9 @@ def write_report(rows, checks, discovered):
             link_cell.style = "Hyperlink"
 
     source = wb.create_sheet("Kaynak Kontrolü")
-    source.append(["Kaynak","Keşfedilen Aday","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
+    source.append(["Kaynak","Keşfedilen Aday","Örnek İlanlar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
     for check in checks:
-        source.append([check.get(h, "") for h in ["Kaynak","Keşfedilen Aday","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
+        source.append([check.get(h, "") for h in ["Kaynak","Keşfedilen Aday","Örnek İlanlar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
     source.append([])
     source.append(["Toplam tekil keşif kaydı", discovered])
     source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
