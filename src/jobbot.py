@@ -68,53 +68,67 @@ def jsonld_jobposting(soup):
             continue
     return found[0] if found else None
 
-def extract_job_page(url: str):
+def normalize_text(value: str) -> str:
+    value = str(value or "").casefold().replace("ı", "i")
+    value = re.sub(r"[^a-z0-9çğıöşü\s]", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+def title_matches_target(title: str) -> bool:
+    normalized = normalize_text(title)
+    roles = [normalize_text(x) for x in CONFIG["roles"]]
+    return any(role in normalized or normalized in role for role in roles if len(role) > 5)
+
+def looks_like_job_page(soup, job, candidate_title: str) -> bool:
+    if job:
+        return True
+    h1 = soup.find("h1")
+    page_title = h1.get_text(" ", strip=True) if h1 else candidate_title
+    if not title_matches_target(page_title) and not title_matches_target(candidate_title):
+        return False
+    text = normalize_text(soup.get_text(" ", strip=True))
+    markers = (
+        "basvuru", "is tanimi", "aranan nitelikler", "is ilan", "pozisyon",
+        "calisma sekli", "aday", "cv gonder", "ise alim", "gorev ve sorumluluk",
+        "apply", "job description", "qualifications", "employment"
+    )
+    return sum(1 for marker in markers if marker in text) >= 2
+
+def extract_job_page(url: str, candidate_title: str = ""):
     response = SESSION.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
     job = jsonld_jobposting(soup)
-    candidates = []
+    if not looks_like_job_page(soup, job, candidate_title):
+        return {
+            "is_job": False, "posted": None,
+            "evidence": "Sayfa gerçek iş ilanı olarak doğrulanamadı",
+            "title": "", "company": "", "district": "", "final_url": response.url,
+        }
 
-    # Structured job data is the strongest source. Some platforms publish the
-    # date under datePublished/dateCreated instead of datePosted.
+    candidates = []
     if job:
-        for key in ("datePosted", "datePublished", "dateCreated"):
+        for key in ("datePosted", "datePublished"):
             value = job.get(key)
             if value:
                 candidates.append((value, f"JSON-LD JobPosting.{key}"))
 
-    # Common publication metadata used by job boards and their CMS platforms.
     meta_names = {
         "dateposted", "date-posted", "date_published", "datepublished",
-        "publishdate", "publish-date", "published", "article:published_time",
-        "og:published_time", "datecreated", "date-created", "pubdate",
-        "dc.date", "dc.date.issued", "parsely-pub-date",
+        "publishdate", "publish-date", "datecreated", "pubdate",
+        "dc.date.issued", "parsely-pub-date",
     }
     for element in soup.find_all("meta"):
         key = (element.get("itemprop") or element.get("name") or
-               element.get("property") or element.get("http-equiv") or "").strip().lower()
-        if key in meta_names or key.endswith(":published_time"):
+               element.get("property") or "").strip().lower()
+        if key in meta_names:
             value = element.get("content") or element.get("datetime")
             if value:
                 candidates.append((value, f"meta:{key}"))
 
-    # Semantic time elements and common data attributes.
     for element in soup.find_all("time"):
         value = element.get("datetime") or element.get_text(" ", strip=True)
         if value:
-            candidates.append((value, "HTML time[datetime]"))
-    for selector in (
-        "[data-date-posted]", "[data-published-date]", "[data-publication-date]",
-        "[data-testid*='date']", "[class*='published-date']",
-        "[class*='posting-date']", "[class*='publish-date']",
-    ):
-        for element in soup.select(selector)[:3]:
-            value = (element.get("data-date-posted") or
-                     element.get("data-published-date") or
-                     element.get("data-publication-date") or
-                     element.get("datetime") or element.get_text(" ", strip=True))
-            if value:
-                candidates.append((value, selector))
+            candidates.append((value, "HTML time element"))
 
     posted, evidence = None, ""
     for value, source in candidates:
@@ -123,13 +137,11 @@ def extract_job_page(url: str):
             posted, evidence = parsed, source
             break
 
-    # Parse common relative Turkish/English labels when the page exposes no
-    # machine-readable date (e.g. "Bugün", "Dün", "3 gün önce").
     if not posted:
         page_text = soup.get_text(" ", strip=True).lower()
         relative_patterns = [
-            (r"\\bbugün\\b|\\btoday\\b", 0),
-            (r"\\bdün\\b|\\byesterday\\b", 1),
+            (r"\bbugün\b|\btoday\b", 0),
+            (r"\bdün\b|\byesterday\b", 1),
         ]
         for pattern, days in relative_patterns:
             if re.search(pattern, page_text):
@@ -137,17 +149,16 @@ def extract_job_page(url: str):
                 evidence = "İlan sayfasındaki göreli tarih etiketi"
                 break
         if not posted:
-            match = re.search(r"\\b(\\d+)\\s*(?:gün|day)s?\\s*(?:önce|ago)\\b", page_text)
+            match = re.search(r"\b(\d+)\s*(?:gün|day)s?\s*(?:önce|ago)\b", page_text)
             if match:
                 days = int(match.group(1))
                 posted = (NOW - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
                 evidence = "İlan sayfasındaki göreli tarih etiketi"
 
-    title = ""
+    title = str(job.get("title") or "") if job else ""
     company = ""
     district = ""
     if job:
-        title = str(job.get("title") or "")
         org = job.get("hiringOrganization") or {}
         if isinstance(org, dict):
             company = str(org.get("name") or "")
@@ -160,7 +171,7 @@ def extract_job_page(url: str):
                 district = str(address.get("addressLocality") or "")
     if not title:
         h1 = soup.find("h1")
-        title = h1.get_text(" ", strip=True) if h1 else ""
+        title = h1.get_text(" ", strip=True) if h1 else candidate_title
     if not company:
         for selector in ['[itemprop="hiringOrganization"]', '[class*="company-name"]', '[class*="employer"]']:
             element = soup.select_one(selector)
@@ -169,11 +180,9 @@ def extract_job_page(url: str):
                 if company:
                     break
     return {
-        "posted": posted,
-        "evidence": evidence or "İlan sayfasında yayın tarihi alanı bulunamadı",
-        "title": title,
-        "company": company,
-        "district": district,
+        "is_job": True, "posted": posted,
+        "evidence": evidence or "İlan sayfasında yayın tarihi bulunamadı",
+        "title": title, "company": company, "district": district,
         "final_url": response.url,
     }
 
@@ -238,8 +247,11 @@ def fetch_results():
         reasons = {}
         for item in items:
             try:
-                page = extract_job_page(item["url"])
+                page = extract_job_page(item["url"], item["title"])
                 visited += 1
+                if not page.get("is_job"):
+                    reasons["İlan olmayan sayfa / arama sonucu"] = reasons.get("İlan olmayan sayfa / arama sonucu", 0) + 1
+                    continue
                 posted = page["posted"]
                 if not posted:
                     reasons["Yayın tarihi bulunamadı / saat yok"] = reasons.get("Yayın tarihi bulunamadı / saat yok", 0) + 1
@@ -262,7 +274,7 @@ def fetch_results():
                     "Doğrudan Link": page["final_url"],
                     "Yayın Tarihi": posted.strftime("%d.%m.%Y"),
                     "Tarih Kanıtı": page["evidence"],
-                    "Tarih Durumu": "İlan sayfasındaki datePosted alanından doğrulandı; saat bilgisi kaynakta varsa ayrıca belirtilir",
+                    "Tarih Durumu": "İş ilanı sayfasından yayın tarihi doğrulandı; saat zorunlu değil",
                     "CV Uyum Puanı": "",
                     "Eşleşme Gerekçesi": "İlan başlığı hedef rol aramasıyla eşleşti; görev ve şartlar insan kontrolünden geçirilmeli.",
                     "CV'de Öne Çıkarılacak Deneyim": "İlandaki şartlarla örtüşüyorsa satış sonrası hizmet, servis planlama, garanti/yedek parça, SAP/C4C, CRM ve gelen hatlar deneyimi.",
@@ -333,7 +345,7 @@ def write_report(rows, checks, discovered):
     source.append([])
     source.append(["Toplam tekil keşif kaydı", discovered])
     source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
-    source.append(["Filtre", "Yalnızca ilan sayfasındaki datePosted yayın tarihi alınır; tarih bugün veya dün ise güncel ilan olarak listelenir. Saat bilgisi zorunlu değildir."])
+    source.append(["Filtre", "Önce sayfanın gerçek iş ilanı olduğu doğrulanır; ardından ilan yayın tarihi alınır. Tarih bugün veya dün ise listelenir; saat zorunlu değildir."])
     source.append(["Sınır", f"Her platformda en fazla {MAX_PAGES_PER_PLATFORM} ilan sayfası kontrol edilir; erişim engeli olan sayfalar atlanır."])
     style_sheet(jobs)
     style_sheet(source)
