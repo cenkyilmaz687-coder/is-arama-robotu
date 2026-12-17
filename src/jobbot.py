@@ -24,22 +24,17 @@ REPORT_DIR.mkdir(exist_ok=True)
 
 # Bing RSS is used only as a discovery index. Its pubDate is NOT treated as
 # the job advertisement's publication date.
-DATE_PATTERNS = [
-    r"(?<!\d)(20\d{2}-\d{2}-\d{2})(?!\d)",
-    r"(?<!\d)(\d{1,2}[./-]\d{1,2}[./-]20\d{2})(?!\d)",
-]
+DATETIME_PATTERN = r"(20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2}))"
 
-def exact_date_in_text(text: str):
-    for pattern in DATE_PATTERNS:
-        match = re.search(pattern, text or "")
-        if match:
-            raw = match.group(1)
-            for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y"):
-                try:
-                    return datetime.strptime(raw, fmt).replace(tzinfo=TZ)
-                except ValueError:
-                    pass
-    return None
+def exact_datetime_in_text(text: str):
+    match = re.search(DATETIME_PATTERN, text or "")
+    if not match:
+        return None
+    raw = match.group(1).replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(raw).astimezone(TZ)
+    except ValueError:
+        return None
 
 def build_query(role: str, domain: str) -> str:
     return f'site:{domain} "{role}" "{CONFIG["location"]}"'
@@ -48,6 +43,8 @@ def fetch_results():
     rows, checks = [], []
     for platform in CONFIG["platforms"]:
         platform_count = 0
+        discovered_count = 0
+        unverified_count = 0
         errors = []
         for role in CONFIG["roles"]:
             query = build_query(role, platform["domain"])
@@ -76,14 +73,21 @@ def fetch_results():
                             date_status = "Metinde son 24 saat tarih ibaresi var; ilan sayfasında teyit gerekli"
                         else:
                             date_status = "Son 24 saat dışında veya tarih eski"
+                    discovered_count += 1
+                    pub_date = exact_datetime_in_text(f"{title} {summary}")
+                    if not pub_date:
+                        unverified_count += 1
+                        continue
+                    if not (CUTOFF <= pub_date <= NOW):
+                        continue
                     rows.append({
                         "Pozisyon": title,
                         "Şirket": "",
                         "İlçe": "",
                         "Platform": platform["name"],
                         "Doğrudan Link": link,
-                        "Yayın Tarihi": pub_date.strftime("%d.%m.%Y") if pub_date else "",
-                        "Tarih Durumu": date_status,
+                        "Yayın Tarihi": pub_date.strftime("%d.%m.%Y %H:%M %z"),
+                        "Tarih Durumu": "Son 24 saat: metinde açık tarih-saat bulundu; ilan sayfasında son kontrol gerekli",
                         "CV Uyum Puanı": "",
                         "Eşleşme Gerekçesi": "Arama terimi eşleşmesi; ilan şartları insan tarafından doğrulanmalı.",
                         "CV'de Öne Çıkarılacak Deneyim": "Satış sonrası hizmet, servis planlama, garanti/yedek parça, SAP/C4C, CRM ve gelen hatlar deneyiminden yalnızca ilandaki şartlarla örtüşenler.",
@@ -95,7 +99,10 @@ def fetch_results():
             "Kaynak": platform["name"],
             "Kontrol Durumu": "Arama yapıldı" if not errors else "Kısmi / hata",
             "Bulunan Kayıt": platform_count,
-            "Açıklama": "; ".join(sorted(set(errors))) if errors else "Bing RSS indeksinde arandı; platformun tüm ilan havuzu değildir."
+            "Açıklama": (
+                f"Bing RSS'te {discovered_count} kayıt görüldü; {unverified_count} kaydın ilan yayın tarih-saat bilgisi doğrulanamadığı için kesin listeye alınmadı. "
+                + ("; ".join(sorted(set(errors))) if errors else "Platformun tüm ilan havuzu değildir.")
+            )
         })
     # De-duplicate by canonical URL, then by normalized title.
     unique, seen_urls, seen_titles = [], set(), set()
@@ -150,8 +157,8 @@ def main():
     report = write_report(rows, checks)
     print(f"Rapor: {report}")
     print(f"Keşfedilen kayıt: {len(rows)}")
-    print("Not: Arama indeksi tek başına yayın tarihini veya başvuru uygunluğunu doğrulamaz.")
-    print("Son 24 saat kesin listesi için ilan sayfasında tarih teyidi gerekir.")
+    print("Yalnızca metinde açık ISO tarih-saat bilgisi bulunan ve son 24 saate düşen kayıtlar listelenir.")
+    print("Bing RSS keşif içindir; ilan sayfasında yayın tarihi ve başvuru durumu ayrıca teyit edilmelidir.")
 
 if __name__ == "__main__":
     main()
