@@ -424,98 +424,59 @@ def discover_candidates():
     candidates = {}
     checks = []
     for platform in CONFIG["platforms"]:
-        errors = []
+        errors, examples = [], []
+        native_entries, native_diagnostics = discover_native_platform(platform)
+        native_count = 0
+        for entry in native_entries:
+            key = canonical_url(entry["link"])
+            if key not in candidates:
+                candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": entry["listing_posted"], "discovery_method": entry["discovery_method"]}
+                native_count += 1
+                if len(examples) < 5: examples.append(entry["title"])
         rss_count = 0
-        examples = []
-        for role in ROLE_QUERY_GROUPS:
-            query = build_query(role, platform)
-            rss_url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
-            try:
-                response = SESSION.get(rss_url, timeout=REQUEST_TIMEOUT)
-                response.raise_for_status()
-                feed = feedparser.parse(response.content)
-                for entry in feed.entries:
-                    title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
-                    link = entry.get("link", "").strip()
-                    summary = entry.get("summary", "")
-                    if not title or not link:
-                        continue
-                    if not candidate_belongs_to_platform(link, platform):
-                        continue
-                    if not title_matches_target(title):
-                        continue
-                    if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
-                        continue
-                    if len(examples) < 5 and title not in examples:
-                        examples.append(title)
-                    key = canonical_url(link)
-                    if key not in candidates:
-                        candidates[key] = {
-                            "platform": platform["name"],
-                            "title": title,
-                            "url": link,
-                            "summary": summary,
-                            "rss_published": entry.get("published_parsed") or entry.get("updated_parsed"),
-                        }
-                        rss_count += 1
-            except Exception as exc:
-                errors.append(f"{role}: {type(exc).__name__}")
+        if native_count == 0 and platform["name"] != "İŞKUR":
+            for role in ROLE_QUERY_GROUPS:
+                try:
+                    query = build_query(role, platform)
+                    response = SESSION.get("https://www.bing.com/search?format=rss&q=" + quote_plus(query), timeout=REQUEST_TIMEOUT)
+                    response.raise_for_status()
+                    for entry in feedparser.parse(response.content).entries:
+                        title = re.sub(r"\\s+", " ", entry.get("title", "")).strip()
+                        link = entry.get("link", "").strip()
+                        if not title or not link or not candidate_belongs_to_platform(link, platform) or not title_matches_target(title): continue
+                        if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]): continue
+                        key = canonical_url(link)
+                        if key not in candidates:
+                            candidates[key] = {"platform": platform["name"], "title": title, "url": link, "summary": entry.get("summary", ""), "rss_published": entry.get("published_parsed") or entry.get("updated_parsed"), "listing_posted": None, "discovery_method": "Bing RSS"}
+                            rss_count += 1
+                            if len(examples) < 5: examples.append(title)
+                except Exception as exc:
+                    errors.append("Bing RSS " + type(exc).__name__)
         ddg_count = 0
-        if platform["name"] == "Yenibiriş":
-            try:
-                for entry in discover_yenibiris_native(platform):
-                    key = canonical_url(entry["link"])
-                    if key not in candidates:
-                        candidates[key] = {
-                            "platform": platform["name"], "title": entry["title"],
-                            "url": entry["link"], "summary": entry["summary"],
-                            "rss_published": None, "listing_posted": entry["listing_posted"],
-                            "discovery_method": entry["discovery_method"],
-                        }
-                        ddg_count += 1
-            except Exception as exc:
-                errors.append(f"Yenibiris açık sayfaları: {type(exc).__name__}")
-        if rss_count + ddg_count == 0:
+        if native_count + rss_count == 0 and platform["name"] != "İŞKUR":
             try:
                 for entry in discover_duckduckgo(platform):
                     key = canonical_url(entry["link"])
                     if key not in candidates:
-                        candidates[key] = {
-                            "platform": platform["name"], "title": entry["title"],
-                            "url": entry["link"], "summary": entry["summary"],
-                            "rss_published": None, "listing_posted": None,
-                            "discovery_method": "DuckDuckGo açık arama",
-                        }
+                        candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": None, "discovery_method": "DuckDuckGo"}
                         ddg_count += 1
-            except Exception as exc:
-                errors.append(f"DuckDuckGo: {type(exc).__name__}")
-        if rss_count + ddg_count == 0:
+            except Exception as exc: errors.append("DuckDuckGo " + type(exc).__name__)
+        if native_count + rss_count + ddg_count == 0 and platform["name"] != "İŞKUR":
             try:
                 for entry in discover_google(platform):
                     key = canonical_url(entry["link"])
                     if key not in candidates:
-                        candidates[key] = {
-                            "platform": platform["name"], "title": entry["title"],
-                            "url": entry["link"], "summary": entry["summary"],
-                            "rss_published": None, "listing_posted": None,
-                            "discovery_method": entry["discovery_method"],
-                        }
+                        candidates[key] = {"platform": platform["name"], "title": entry["title"], "url": entry["link"], "summary": entry["summary"], "rss_published": None, "listing_posted": None, "discovery_method": "Google"}
                         ddg_count += 1
-            except Exception as exc:
-                errors.append(f"Google açık arama: {type(exc).__name__}")
-        checks.append({
-            "Kaynak": platform["name"],
-            "RSS Kaydı": rss_count + ddg_count,
-            "RSS Örnek Başlıklar": " | ".join(examples),
-            "Sayfa Kontrolü": 0,
-            "Tarih Doğrulandı": 0,
-            "Son 24 Saat": 0,
-            "Erişim / Tarih Sorunu": "; ".join(errors),
-            "Kontrol Durumu": "Keşif kaydı bulundu" if rss_count + ddg_count else "Açık aramada kayıt bulunamadı",
-            "_errors": errors,
-        })
+            except Exception as exc: errors.append("Google " + type(exc).__name__)
+        total = native_count + rss_count + ddg_count
+        if platform["name"] == "İŞKUR":
+            status = "Resmî e-Şube erişimi/arama doğrulanamadı; kullanıcı girişi gerekebilir"
+        else:
+            status = "Aday bulundu" if total else "Açık aramada aday bulunamadı"
+        diagnostics = "; ".join(native_diagnostics[:3] + errors)
+        checks.append({"Kaynak": platform["name"], "RSS Kaydı": total, "RSS Örnek Başlıklar": " | ".join(examples), "Sayfa Kontrolü": 0, "Tarih Doğrulandı": 0, "Son 24 Saat": 0, "Erişim / Tarih Sorunu": diagnostics, "Kontrol Durumu": status, "_errors": errors})
     return candidates, checks
-
 def fetch_results():
     candidates, checks = discover_candidates()
     by_platform = {p["name"]: [] for p in CONFIG["platforms"]}
