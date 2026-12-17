@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import feedparser
+import requests
+from bs4 import BeautifulSoup
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
@@ -19,91 +22,228 @@ NOW = datetime.now(TZ)
 CUTOFF = NOW - timedelta(hours=CONFIG["lookback_hours"])
 REPORT_DIR = ROOT / "reports"
 REPORT_DIR.mkdir(exist_ok=True)
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (compatible; IstanbulJobReport/1.0; +https://github.com/cenkyilmaz687-coder/is-arama-robotu)",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+}
+SESSION = requests.Session()
+SESSION.headers.update(HEADERS)
+MAX_PAGES_PER_PLATFORM = 35
+REQUEST_TIMEOUT = 12
 
-# Bing RSS is used only as a discovery index. Its pubDate is NOT treated as
-# the job advertisement's publication date.
-DATETIME_PATTERN = r"(20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2}))"
+def canonical_url(url: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), "", ""))
 
-def exact_datetime_in_text(text: str):
-    match = re.search(DATETIME_PATTERN, text or "")
-    if not match:
+def parse_posted_datetime(value):
+    if not value:
         return None
-    raw = match.group(1).replace("Z", "+00:00")
+    raw = str(value).strip()
+    # A date without a time cannot establish that an advert is within the last 24 hours.
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return None
     try:
-        return datetime.fromisoformat(raw).astimezone(TZ)
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=TZ)
+    return parsed.astimezone(TZ)
+
+def jsonld_jobposting(soup):
+    found = []
+    def walk(node):
+        if isinstance(node, dict):
+            typ = node.get("@type", [])
+            types = [typ] if isinstance(typ, str) else typ
+            if "JobPosting" in types:
+                found.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            walk(json.loads(script.string or script.get_text()))
+        except (ValueError, TypeError):
+            continue
+    return found[0] if found else None
+
+def extract_job_page(url: str):
+    response = SESSION.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    job = jsonld_jobposting(soup)
+    candidates = []
+    evidence = ""
+    if job:
+        candidates.append(job.get("datePosted"))
+        evidence = "JSON-LD JobPosting.datePosted"
+    if not candidates or not candidates[0]:
+        for selector in [
+            'meta[itemprop="datePosted"]',
+            'meta[name="datePosted"]',
+            'meta[property="job:datePosted"]',
+            'time[itemprop="datePosted"]',
+            '[data-date-posted]',
+        ]:
+            element = soup.select_one(selector)
+            if element:
+                candidates.append(
+                    element.get("content") or element.get("datetime") or
+                    element.get("data-date-posted") or element.get_text(" ", strip=True)
+                )
+                evidence = selector
+                break
+    posted = next((parse_posted_datetime(value) for value in candidates if parse_posted_datetime(value)), None)
+    title = ""
+    company = ""
+    district = ""
+    if job:
+        title = str(job.get("title") or "")
+        org = job.get("hiringOrganization") or {}
+        if isinstance(org, dict):
+            company = str(org.get("name") or "")
+        location = job.get("jobLocation") or {}
+        if isinstance(location, list):
+            location = location[0] if location else {}
+        if isinstance(location, dict):
+            address = location.get("address") or {}
+            if isinstance(address, dict):
+                district = str(address.get("addressLocality") or "")
+    if not title:
+        h1 = soup.find("h1")
+        title = h1.get_text(" ", strip=True) if h1 else ""
+    if not company:
+        for selector in ['[itemprop="hiringOrganization"]', '[class*="company-name"]', '[class*="employer"]']:
+            element = soup.select_one(selector)
+            if element:
+                company = element.get("content") or element.get_text(" ", strip=True)
+                if company:
+                    break
+    return {
+        "posted": posted,
+        "evidence": evidence or "İlan sayfasında datePosted alanı bulunamadı",
+        "title": title,
+        "company": company,
+        "district": district,
+        "final_url": response.url,
+    }
 
 def build_query(role: str, domain: str) -> str:
     return f'site:{domain} "{role}" "{CONFIG["location"]}"'
 
-def fetch_results():
-    rows, checks = [], []
+def discover_candidates():
+    candidates = {}
+    checks = []
     for platform in CONFIG["platforms"]:
-        platform_count = 0
-        discovered_count = 0
-        unverified_count = 0
         errors = []
+        rss_count = 0
         for role in CONFIG["roles"]:
             query = build_query(role, platform["domain"])
-            url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
+            rss_url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
             try:
-                feed = feedparser.parse(url)
-                if getattr(feed, "bozo", False) and not feed.entries:
-                    errors.append("RSS yanıtı okunamadı")
-                    continue
+                response = SESSION.get(rss_url, timeout=REQUEST_TIMEOUT)
+                response.raise_for_status()
+                feed = feedparser.parse(response.content)
                 for entry in feed.entries:
                     title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
                     link = entry.get("link", "").strip()
-                    summary = re.sub(r"<[^>]+>", " ", entry.get("summary", ""))
-                    summary = re.sub(r"\s+", " ", summary).strip()
+                    summary = BeautifulSoup(entry.get("summary", ""), "html.parser").get_text(" ", strip=True)
                     if not title or not link:
                         continue
-                    combined = f"{title} {summary}".lower()
-                    if any(word.lower() in title.lower() for word in CONFIG["excluded_titles"]):
+                    if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                         continue
-                    discovered_count += 1
-                    pub_date = exact_datetime_in_text(f"{title} {summary}")
-                    if not pub_date:
-                        unverified_count += 1
-                        continue
-                    if not (CUTOFF <= pub_date <= NOW):
-                        continue
-                    rows.append({
-                        "Pozisyon": title,
-                        "Şirket": "",
-                        "İlçe": "",
-                        "Platform": platform["name"],
-                        "Doğrudan Link": link,
-                        "Yayın Tarihi": pub_date.strftime("%d.%m.%Y %H:%M %z"),
-                        "Tarih Durumu": "Son 24 saat: metinde açık tarih-saat bulundu; ilan sayfasında son kontrol gerekli",
-                        "CV Uyum Puanı": "",
-                        "Eşleşme Gerekçesi": "Arama terimi eşleşmesi; ilan şartları insan tarafından doğrulanmalı.",
-                        "CV'de Öne Çıkarılacak Deneyim": "Satış sonrası hizmet, servis planlama, garanti/yedek parça, SAP/C4C, CRM ve gelen hatlar deneyiminden yalnızca ilandaki şartlarla örtüşenler.",
-                    })
-                    platform_count += 1
+                    key = canonical_url(link)
+                    if key not in candidates:
+                        candidates[key] = {
+                            "platform": platform["name"],
+                            "title": title,
+                            "url": link,
+                            "summary": summary,
+                        }
+                        rss_count += 1
             except Exception as exc:
-                errors.append(type(exc).__name__)
+                errors.append(f"{role}: {type(exc).__name__}")
         checks.append({
             "Kaynak": platform["name"],
-            "Kontrol Durumu": "Arama yapıldı" if not errors else "Kısmi / hata",
-            "Bulunan Kayıt": platform_count,
-            "Açıklama": (
-                f"Bing RSS'te {discovered_count} kayıt görüldü; {unverified_count} kaydın ilan yayın tarih-saat bilgisi doğrulanamadığı için kesin listeye alınmadı. "
-                + ("; ".join(sorted(set(errors))) if errors else "Platformun tüm ilan havuzu değildir.")
-            )
+            "RSS Kaydı": rss_count,
+            "Sayfa Kontrolü": 0,
+            "Tarih Doğrulandı": 0,
+            "Son 24 Saat": 0,
+            "Erişim / Tarih Sorunu": "",
+            "Kontrol Durumu": "Keşif tamamlandı" if not errors else "Kısmi / hata",
+            "_errors": errors,
         })
-    # De-duplicate by canonical URL, then by normalized title.
-    unique, seen_urls, seen_titles = [], set(), set()
+    return candidates, checks
+
+def fetch_results():
+    candidates, checks = discover_candidates()
+    by_platform = {p["name"]: [] for p in CONFIG["platforms"]}
+    for item in candidates.values():
+        by_platform.setdefault(item["platform"], []).append(item)
+
+    rows = []
+    for check in checks:
+        platform = check["Kaynak"]
+        items = by_platform.get(platform, [])[:MAX_PAGES_PER_PLATFORM]
+        verified = recent = visited = 0
+        reasons = {}
+        for item in items:
+            try:
+                page = extract_job_page(item["url"])
+                visited += 1
+                posted = page["posted"]
+                if not posted:
+                    reasons["Yayın tarihi bulunamadı / saat yok"] = reasons.get("Yayın tarihi bulunamadı / saat yok", 0) + 1
+                    continue
+                verified += 1
+                if not (CUTOFF <= posted <= NOW):
+                    reasons["Son 24 saat dışında"] = reasons.get("Son 24 saat dışında", 0) + 1
+                    continue
+                recent += 1
+                title = page["title"] or item["title"]
+                if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+                    continue
+                rows.append({
+                    "Pozisyon": title,
+                    "Şirket": page["company"],
+                    "İlçe": page["district"],
+                    "Platform": platform,
+                    "Doğrudan Link": page["final_url"],
+                    "Yayın Tarihi": posted.strftime("%d.%m.%Y %H:%M %Z"),
+                    "Tarih Kanıtı": page["evidence"],
+                    "Tarih Durumu": "İlan sayfasındaki datePosted alanından doğrulandı; son 24 saat",
+                    "CV Uyum Puanı": "",
+                    "Eşleşme Gerekçesi": "İlan başlığı hedef rol aramasıyla eşleşti; görev ve şartlar insan kontrolünden geçirilmeli.",
+                    "CV'de Öne Çıkarılacak Deneyim": "İlandaki şartlarla örtüşüyorsa satış sonrası hizmet, servis planlama, garanti/yedek parça, SAP/C4C, CRM ve gelen hatlar deneyimi.",
+                })
+            except requests.HTTPError as exc:
+                status = getattr(exc.response, "status_code", "HTTP")
+                key = f"Sayfa erişim engeli / HTTP {status}"
+                reasons[key] = reasons.get(key, 0) + 1
+            except requests.RequestException:
+                reasons["Sayfa zaman aşımı / bağlantı hatası"] = reasons.get("Sayfa zaman aşımı / bağlantı hatası", 0) + 1
+            except Exception as exc:
+                key = f"Sayfa ayrıştırma hatası: {type(exc).__name__}"
+                reasons[key] = reasons.get(key, 0) + 1
+            time.sleep(0.15)
+        check["Sayfa Kontrolü"] = visited
+        check["Tarih Doğrulandı"] = verified
+        check["Son 24 Saat"] = recent
+        check["Erişim / Tarih Sorunu"] = "; ".join(f"{k}: {v}" for k, v in reasons.items()) or "Kontrol edilen sayfalarda sorun yok"
+        check["Kontrol Durumu"] = "Sayfalar kontrol edildi" if not check["_errors"] else "Kısmi / hata"
+        check.pop("_errors", None)
+
+    unique, seen = [], set()
     for row in rows:
-        url = row["Doğrudan Link"].split("?")[0].rstrip("/")
-        title = re.sub(r"[^a-z0-9çğıöşü]", "", row["Pozisyon"].lower())
-        if url in seen_urls or title in seen_titles:
+        key = canonical_url(row["Doğrudan Link"])
+        if key in seen:
             continue
-        seen_urls.add(url)
-        seen_titles.add(title)
+        seen.add(key)
         unique.append(row)
-    return unique, checks
+    return unique, checks, len(candidates)
 
 def style_sheet(ws):
     ws.freeze_panes = "A2"
@@ -120,21 +260,33 @@ def style_sheet(ws):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
 
-def write_report(rows, checks):
+def write_report(rows, checks, discovered):
     wb = Workbook()
     jobs = wb.active
     jobs.title = "İlanlar"
     headers = list(rows[0].keys()) if rows else [
         "Pozisyon","Şirket","İlçe","Platform","Doğrudan Link","Yayın Tarihi",
-        "Tarih Durumu","CV Uyum Puanı","Eşleşme Gerekçesi","CV'de Öne Çıkarılacak Deneyim"
+        "Tarih Kanıtı","Tarih Durumu","CV Uyum Puanı","Eşleşme Gerekçesi",
+        "CV'de Öne Çıkarılacak Deneyim"
     ]
     jobs.append(headers)
     for row in rows:
         jobs.append([row.get(h, "") for h in headers])
+    for row_num in range(2, jobs.max_row + 1):
+        link_cell = jobs.cell(row_num, headers.index("Doğrudan Link") + 1)
+        if link_cell.value:
+            link_cell.hyperlink = link_cell.value
+            link_cell.style = "Hyperlink"
+
     source = wb.create_sheet("Kaynak Kontrolü")
-    source.append(["Kaynak","Kontrol Durumu","Bulunan Kayıt","Açıklama"])
+    source.append(["Kaynak","RSS Kaydı","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
     for check in checks:
-        source.append([check["Kaynak"],check["Kontrol Durumu"],check["Bulunan Kayıt"],check["Açıklama"]])
+        source.append([check.get(h, "") for h in ["Kaynak","RSS Kaydı","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
+    source.append([])
+    source.append(["Toplam tekil keşif kaydı", discovered])
+    source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
+    source.append(["Filtre", "Yalnızca ilan sayfasındaki datePosted alanında saat bilgisi bulunan ve son 24 saate düşen ilanlar kesin listeye alınır."])
+    source.append(["Sınır", f"Her platformda en fazla {MAX_PAGES_PER_PLATFORM} ilan sayfası kontrol edilir; erişim engeli olan sayfalar atlanır."])
     style_sheet(jobs)
     style_sheet(source)
     filename = REPORT_DIR / f"istanbul_is_ilanlari_{NOW:%Y%m%d_%H%M}.xlsx"
@@ -142,12 +294,12 @@ def write_report(rows, checks):
     return filename
 
 def main():
-    rows, checks = fetch_results()
-    report = write_report(rows, checks)
+    rows, checks, discovered = fetch_results()
+    report = write_report(rows, checks, discovered)
     print(f"Rapor: {report}")
-    print(f"Keşfedilen kayıt: {len(rows)}")
-    print("Yalnızca metinde açık ISO tarih-saat bilgisi bulunan ve son 24 saate düşen kayıtlar listelenir.")
-    print("Bing RSS keşif içindir; ilan sayfasında yayın tarihi ve başvuru durumu ayrıca teyit edilmelidir.")
+    print(f"Arama motorunda keşfedilen tekil kayıt: {discovered}")
+    print(f"İlan sayfasından tarihi doğrulanıp son 24 saatte olduğu teyit edilen ilan: {len(rows)}")
+    print("Yayın tarihi doğrulaması yalnızca ilan sayfasındaki datePosted alanından yapılır.")
 
 if __name__ == "__main__":
     main()
