@@ -480,7 +480,7 @@ def discover_candidates():
         else:
             status = "Aday bulundu" if total else "Açık aramada aday bulunamadı"
         diagnostics = "; ".join(native_diagnostics[:3] + errors)
-        checks.append({"Kaynak": platform["name"], "RSS Kaydı": total, "RSS Örnek Başlıklar": " | ".join(examples), "Sayfa Kontrolü": 0, "Tarih Doğrulandı": 0, "Son 24 Saat": 0, "Erişim / Tarih Sorunu": diagnostics, "Kontrol Durumu": status, "_errors": errors})
+        checks.append({"Kaynak": platform["name"], "Keşfedilen Aday": total, "RSS Örnek Başlıklar": " | ".join(examples), "Sayfa Kontrolü": 0, "Tarih Doğrulandı": 0, "Son 24 Saat": 0, "Erişim / Tarih Sorunu": diagnostics, "Kontrol Durumu": status, "_errors": errors})
     return candidates, checks
 def fetch_results():
     candidates, checks = discover_candidates()
@@ -554,8 +554,15 @@ def fetch_results():
         check["Sayfa Kontrolü"] = visited
         check["Tarih Doğrulandı"] = verified
         check["Son 24 Saat"] = recent
-        check["Erişim / Tarih Sorunu"] = "; ".join(f"{k}: {v}" for k, v in reasons.items()) or "Kontrol edilen sayfalarda sorun yok"
-        check["Kontrol Durumu"] = "Sayfalar kontrol edildi" if not check["_errors"] else "Kısmi / hata"
+        discovery_info = check.get("Erişim / Tarih Sorunu", "")
+        page_info = "; ".join(f"{k}: {v}" for k, v in reasons.items())
+        check["Erişim / Tarih Sorunu"] = "; ".join(x for x in (discovery_info, page_info) if x) or "Kontrol edilen sayfalarda sorun yok"
+        if not items:
+            check["Kontrol Durumu"] = check.get("Kontrol Durumu") or "Açık aramada aday bulunamadı"
+        elif check["_errors"]:
+            check["Kontrol Durumu"] = "Kısmi / erişim hatası"
+        else:
+            check["Kontrol Durumu"] = "Aday sayfaları kontrol edildi"
         check.pop("_errors", None)
 
     unique, seen = [], set()
@@ -601,9 +608,9 @@ def write_report(rows, checks, discovered):
             link_cell.style = "Hyperlink"
 
     source = wb.create_sheet("Kaynak Kontrolü")
-    source.append(["Kaynak","RSS Kaydı","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
+    source.append(["Kaynak","Keşfedilen Aday","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
     for check in checks:
-        source.append([check.get(h, "") for h in ["Kaynak","RSS Kaydı","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
+        source.append([check.get(h, "") for h in ["Kaynak","Keşfedilen Aday","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
     source.append([])
     source.append(["Toplam tekil keşif kaydı", discovered])
     source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
@@ -622,7 +629,7 @@ def main():
     print(f"Arama motorunda keşfedilen tekil kayıt: {discovered}")
     print(f"İlan sayfasından yayın tarihi doğrulanıp güncel tarih aralığında bulunan ilan: {len(rows)}")
     for check in checks:
-        print(f'KAYNAK {check["Kaynak"]}: keşif={check["RSS Kaydı"]}, sayfa={check["Sayfa Kontrolü"]}, tarih={check["Tarih Doğrulandı"]}, son24s={check["Son 24 Saat"]}, durum={check["Kontrol Durumu"]}, sorun={check["Erişim / Tarih Sorunu"]}')
+        print(f'KAYNAK {check["Kaynak"]}: keşif={check["Keşfedilen Aday"]}, sayfa={check["Sayfa Kontrolü"]}, tarih={check["Tarih Doğrulandı"]}, son24s={check["Son 24 Saat"]}, durum={check["Kontrol Durumu"]}, sorun={check["Erişim / Tarih Sorunu"]}')
     if not rows:
         print("UYARI: Sıfır doğrulanmış ilan. Boş ilan listesi başarı olarak kabul edilmemelidir; kaynak kontrol sekmesini inceleyin.")
 
