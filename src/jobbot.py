@@ -394,7 +394,12 @@ def native_search_url(platform, role):
 
 def discover_native_platform(platform):
     found, seen, diagnostics = [], set(), []
-    roles = CONFIG["roles"] if platform["name"] in ("Eleman.net", "Secretcv", "Yenibiriş") else ROLE_QUERY_GROUPS
+    if platform["name"] == "LinkedIn":
+        roles = ['"Satış Sonrası" OR "After Sales" OR "Garanti" OR "Warranty" OR "Yedek Parça" OR "Spare Parts" OR "Servis Planlama" OR "Service Planning" OR "Müşteri Temsilcisi" OR "Customer Service" OR "Çağrı Merkezi" OR "Call Center" OR CRM']
+    elif platform["name"] in ("Eleman.net", "Secretcv", "Yenibiriş"):
+        roles = CONFIG["roles"]
+    else:
+        roles = ROLE_QUERY_GROUPS
     for role in roles:
         url, params = native_search_url(platform, role)
         if not url:
