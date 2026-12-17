@@ -316,11 +316,17 @@ def discover_yenibiris_native(platform):
                 if not candidate_belongs_to_platform(href, platform):
                     continue
                 title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
+                card = anchor.find_parent(class_="base-card") if platform["name"] == "LinkedIn" else anchor
+                if card is None:
+                    card = anchor
+                if platform["name"] == "LinkedIn":
+                    title_node = card.select_one(".base-search-card__title")
+                    if title_node:
+                        title = title_node.get_text(" ", strip=True)
                 if not title or not title_matches_target(title):
                     continue
                 if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                     continue
-                card = anchor
                 card_text = ""
                 for _ in range(4):
                     if card.parent:
