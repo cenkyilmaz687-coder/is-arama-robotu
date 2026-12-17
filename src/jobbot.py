@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from datetime import datetime, timedelta
@@ -559,12 +560,141 @@ def discover_kariyer_api(platform):
     )
     return found, diagnostics
 
+
+
+APIFY_ACTORS = {
+    "LinkedIn": "s-r/linkedin-jobs-scraper",
+    "Kariyer.net": "automation-lab/kariyer-net-jobs-scraper",
+    "Indeed": "anshumanatrey/indeed-api-scraper",
+    "Eleman.net": "andreis/eleman-jobs-scraper",
+    "Secretcv": "bibian/secretcv-jobs-scraper",
+    "İŞKUR": "bovi/iskur-scraper",
+}
+
+APIFY_KEYWORDS = [
+    "satış sonrası hizmetler", "garanti uzmanı", "yedek parça",
+    "servis planlama", "servis operasyonları", "müşteri hizmetleri",
+    "müşteri temsilcisi", "çağrı merkezi", "CRM", "satış destek",
+]
+
+def run_apify_actor(actor, actor_input):
+    """Run a public-listings Actor through Apify; never uses job-board credentials."""
+    token = os.environ.get("APIFY_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("APIFY_TOKEN GitHub Actions ortamına aktarılmamış")
+    actor_id = actor.replace("/", "~")
+    endpoint = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    response = requests.post(
+        endpoint, params={"token": token}, json=actor_input,
+        timeout=(20, 300),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("Apify veri kümesi liste biçiminde dönmedi")
+    return payload
+
+def discover_apify_platform(platform):
+    name = platform["name"]
+    actor = APIFY_ACTORS.get(name)
+    if not actor:
+        return [], ["Bu platform için doğrulanmış Apify Actor bulunamadı"]
+    if name == "LinkedIn":
+        actor_input = {
+            "keywords": "satış sonrası hizmetler OR garanti OR yedek parça OR servis planlama OR müşteri hizmetleri OR çağrı merkezi OR CRM",
+            "location": "Istanbul, Turkey", "limit": 100, "detail": True,
+            "posted_within": "24h", "sort_by": "date",
+        }
+    elif name == "Kariyer.net":
+        actor_input = {
+            "keywords": APIFY_KEYWORDS, "cities": ["İstanbul"],
+            "postedWithin": "today", "firstPublishedOnly": True,
+            "includeDetails": True, "maxItems": 100,
+        }
+    elif name == "Indeed":
+        actor_input = {
+            "searchTerms": APIFY_KEYWORDS, "location": ["İstanbul"],
+            "country": ["Turkey"], "postedWithin": "24 hours",
+            "maxJobs": 100, "includeDetails": True,
+        }
+    elif name == "Eleman.net":
+        actor_input = {"cities": ["istanbul"], "maxItems": 150}
+    elif name == "Secretcv":
+        actor_input = {
+            "searchUrls": ["https://www.secretcv.com/is-ilanlari/istanbul"],
+            "maxItems": 100, "includeDescriptions": True,
+        }
+    else:  # İŞKUR: deadline is NOT treated as publication date.
+        actor_input = {
+            "keywords": "satış sonrası hizmetler garanti yedek parça servis planlama müşteri hizmetleri",
+            "city": "İstanbul", "maxResults": 100,
+        }
+
+    items = run_apify_actor(actor, actor_input)
+    found, seen = [], set()
+    diagnostics = [f"Apify {actor}: {len(items)} ham kayıt"]
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("jobTitle") or "").strip()
+        url = str(item.get("url") or item.get("jobUrl") or item.get("job_url") or item.get("link") or item.get("jobLink") or "").strip()
+        if not title or not url or not candidate_belongs_to_platform(url, platform):
+            continue
+        if not title_matches_target(title):
+            continue
+        if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+            continue
+        key = canonical_url(url)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        # Prefer first publication dates. Never substitute refreshed dates or deadlines.
+        date_fields = (
+            ("firstPublishedAt", "datePosted", "postedDate", "postedAt", "posted_at")
+            if name == "Kariyer.net" else
+            ("datePosted", "postedAt", "posted_at", "postedDate", "publishedAt")
+        )
+        raw_date = next((item.get(k) for k in date_fields if item.get(k)), None)
+        posted = parse_posted_datetime(raw_date)
+        company = str(item.get("companyName") or item.get("company") or item.get("employer") or "")
+        location = str(item.get("locality") or item.get("location") or item.get("city") or item.get("district") or "")
+        summary = str(item.get("description") or item.get("jobDescription") or item.get("descriptionText") or item.get("summary") or "")
+        found.append({
+            "title": title, "link": url, "summary": summary[:1200],
+            "listing_posted": posted,
+            "listing_posted_exact": bool(raw_date and re.search(r"(?:T|\\s)\\d{1,2}:\\d{2}", str(raw_date))),
+            "company": company, "district": location,
+            "discovery_method": f"Apify public Actor: {actor}",
+        })
+    diagnostics.append(f"Filtre sonrası hedef başlık ve URL eşleşmesi: {len(found)}")
+    return found, diagnostics
+
 def discover_candidates():
     candidates = {}
     checks = []
     for platform in CONFIG["platforms"]:
         errors, examples = [], []
-        if platform["name"] == "Kariyer.net":
+        if os.environ.get("APIFY_TOKEN") and platform["name"] in APIFY_ACTORS:
+            try:
+                native_entries, native_diagnostics = discover_apify_platform(platform)
+                if not native_entries:
+                    fallback, fallback_diagnostics = (
+                        discover_kariyer_api(platform) if platform["name"] == "Kariyer.net"
+                        else discover_native_platform(platform)
+                    )
+                    native_entries = fallback
+                    native_diagnostics += ["Apify sonucu boş; açık kaynak taraması denendi"] + fallback_diagnostics[:2]
+            except Exception as exc:
+                native_entries = []
+                native_diagnostics = [f"Apify hata: {type(exc).__name__}: {str(exc)[:180]}"]
+                fallback, fallback_diagnostics = (
+                    discover_kariyer_api(platform) if platform["name"] == "Kariyer.net"
+                    else discover_native_platform(platform)
+                )
+                native_entries = fallback
+                native_diagnostics += ["Apify başarısız; açık kaynak taraması denendi"] + fallback_diagnostics[:2]
+        elif platform["name"] == "Kariyer.net":
             native_entries, native_diagnostics = discover_kariyer_api(platform)
         else:
             native_entries, native_diagnostics = discover_native_platform(platform)
