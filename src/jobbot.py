@@ -222,6 +222,7 @@ def discover_candidates():
     for platform in CONFIG["platforms"]:
         errors = []
         rss_count = 0
+        examples = []
         for role in CONFIG["roles"]:
             query = build_query(role, platform["domain"])
             rss_url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
@@ -235,8 +236,8 @@ def discover_candidates():
                     summary = entry.get("summary", "")
                     if not title or not link:
                         continue
-                    if not title_matches_target(title):
-                        continue
+                    if len(examples) < 5 and title not in examples:
+                        examples.append(title)
                     if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
                         continue
                     key = canonical_url(link)
@@ -254,6 +255,7 @@ def discover_candidates():
         checks.append({
             "Kaynak": platform["name"],
             "RSS Kaydı": rss_count,
+            "RSS Örnek Başlıklar": " | ".join(examples),
             "Sayfa Kontrolü": 0,
             "Tarih Doğrulandı": 0,
             "Son 24 Saat": 0,
@@ -376,9 +378,9 @@ def write_report(rows, checks, discovered):
             link_cell.style = "Hyperlink"
 
     source = wb.create_sheet("Kaynak Kontrolü")
-    source.append(["Kaynak","RSS Kaydı","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
+    source.append(["Kaynak","RSS Kaydı","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"])
     for check in checks:
-        source.append([check.get(h, "") for h in ["Kaynak","RSS Kaydı","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
+        source.append([check.get(h, "") for h in ["Kaynak","RSS Kaydı","RSS Örnek Başlıklar","Sayfa Kontrolü","Tarih Doğrulandı","Son 24 Saat","Kontrol Durumu","Erişim / Tarih Sorunu"]])
     source.append([])
     source.append(["Toplam tekil keşif kaydı", discovered])
     source.append(["Rapor zamanı", NOW.strftime("%d.%m.%Y %H:%M %Z")])
