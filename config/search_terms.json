@@ -81,7 +81,16 @@
     "CRM Uzmanı",
     "Satış Destek Uzmanı",
     "Tahsilat Uzmanı",
-    "Cari Hesap Uzmanı"
+    "Cari Hesap Uzmanı",
+    "After Sales Specialist",
+    "After Sales Services Specialist",
+    "Warranty Specialist",
+    "Spare Parts Specialist",
+    "Service Planning Specialist",
+    "Service Operations Specialist",
+    "Customer Service Specialist",
+    "Customer Support Specialist",
+    "Call Center Representative"
   ],
   "excluded_titles": [
     "Müdür",
