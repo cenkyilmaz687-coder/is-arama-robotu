@@ -461,12 +461,79 @@ def discover_native_platform(platform):
             if status in (401, 403, 429):
                 break
     return found, diagnostics
+def discover_kariyer_api(platform):
+    """Kariyer.net'in herkese açık aday JSON servisini kullanır; HTML engelini aşmaya çalışmaz."""
+    endpoint = "https://candidatewebapigw.kariyer.net/search"
+    found, seen, diagnostics = [], set(), []
+    page_size = 2000
+    max_pages = 100
+    for page_no in range(1, max_pages + 1):
+        try:
+            response = SESSION.post(
+                endpoint,
+                json={"currentPage": page_no, "size": page_size,
+                      "sortType": "SortByDate", "sortDirection": "Ascending"},
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+                timeout=30,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            items = payload.get("data", {}).get("jobs", {}).get("items")
+            if not isinstance(items, list):
+                raise ValueError("JSON yanıtında data.jobs.items alanı bulunamadı")
+            matched = 0
+            for item in items:
+                title = re.sub(r"\\s+", " ", str(item.get("title") or "")).strip()
+                if not title or not title_matches_target(title):
+                    continue
+                if any(word.casefold() in title.casefold() for word in CONFIG["excluded_titles"]):
+                    continue
+                locations = item.get("locations") or []
+                location_text = str(item.get("locationText") or item.get("allLocations") or "")
+                location_names = " ".join(str(x.get("cityName") or "") for x in locations if isinstance(x, dict))
+                location_all = normalize_text(location_text + " " + location_names)
+                if "istanbul" not in location_all:
+                    continue
+                path = str(item.get("jobUrl") or "").strip()
+                if not path.startswith("/") or path.startswith("//"):
+                    continue
+                url = "https://www.kariyer.net" + path
+                key = canonical_url(url)
+                if key in seen:
+                    continue
+                seen.add(key)
+                raw_date = item.get("showTime") or item.get("postingDate")
+                posted = parse_posted_datetime(raw_date)
+                if not posted:
+                    continue
+                company = str(item.get("companyName") or "")
+                found.append({
+                    "title": title, "link": url,
+                    "summary": "Kariyer.net herkese açık ilan API kaydı; " + location_text,
+                    "listing_posted": posted,
+                    "listing_posted_exact": bool(re.search(r"T\\d{2}:\\d{2}", str(item.get("showTime") or ""))),
+                    "company": company, "district": location_text,
+                    "discovery_method": "Kariyer.net açık JSON ilan servisi",
+                })
+                matched += 1
+            diagnostics.append(f"API sayfa {page_no}: {len(items)} kayıt, İstanbul/hedef eşleşmesi {matched}")
+            if len(items) < page_size:
+                break
+            time.sleep(0.2)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            diagnostics.append(f"API sayfa {page_no}: {type(exc).__name__}: {str(exc)[:140]}")
+            break
+    return found, diagnostics
+
 def discover_candidates():
     candidates = {}
     checks = []
     for platform in CONFIG["platforms"]:
         errors, examples = [], []
-        native_entries, native_diagnostics = discover_native_platform(platform)
+        if platform["name"] == "Kariyer.net":
+            native_entries, native_diagnostics = discover_kariyer_api(platform)
+        else:
+            native_entries, native_diagnostics = discover_native_platform(platform)
         native_count = 0
         for entry in native_entries:
             key = canonical_url(entry["link"])
